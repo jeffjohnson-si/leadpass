@@ -1,0 +1,1034 @@
+<!DOCTYPE html>
+<html lang="en" class="scroll-smooth">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>LeadPass — Live warm leads and cold outreach from the web</title>
+  <meta name="description" content="LeadPass searches the live web for real posts and prospects matching your business, scores each lead and writes a tailored reply or outreach message. Export to CSV." />
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%234f46e5'/%3E%3Cpath d='M9 10l6 6-6 6M17 10l6 6-6 6' fill='none' stroke='white' stroke-width='2.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E" />
+
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
+
+  <link rel="stylesheet" href="styles.css" />
+
+  <style>
+    body {
+      background-color: #f8fafc;
+      background-image: radial-gradient(900px 420px at 50% -140px, rgba(99, 102, 241, 0.13), transparent 70%);
+      background-repeat: no-repeat;
+    }
+
+    input[aria-invalid="true"] {
+      border-color: #fb7185;
+      background-color: #fff1f2;
+    }
+    input[aria-invalid="true"]:focus {
+      border-color: #fb7185;
+      background-color: #ffffff;
+      box-shadow: 0 0 0 4px rgba(244, 63, 94, 0.12);
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      html { scroll-behavior: auto; }
+      .animate-fade-up { animation: none !important; }
+    }
+  </style>
+</head>
+
+<body class="min-h-screen font-sans text-slate-900 antialiased selection:bg-indigo-100 selection:text-indigo-900">
+
+  <!-- ============ HEADER ============ -->
+  <header class="sticky top-0 z-40 border-b border-slate-200/70 bg-white/80 backdrop-blur-md">
+    <div class="mx-auto flex max-w-6xl items-center justify-between px-5 py-3">
+      <a href="#" class="flex items-center gap-2.5" aria-label="LeadPass home">
+        <span class="grid h-8 w-8 place-items-center rounded-[10px] bg-gradient-to-br from-indigo-500 to-violet-600 text-white shadow-sm shadow-indigo-500/30">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" class="h-[18px] w-[18px]" aria-hidden="true">
+            <path d="M6 6.5l5.5 5.5L6 17.5" />
+            <path d="M12.5 6.5L18 12l-5.5 5.5" />
+          </svg>
+        </span>
+        <span class="text-[17px] font-bold tracking-tight text-slate-900">LeadPass</span>
+      </a>
+        <span class="hidden items-center gap-2 rounded-full border border-slate-200 bg-white px-3 py-1 text-xs font-medium text-slate-500 sm:inline-flex">
+        <span class="h-1.5 w-1.5 rounded-full bg-emerald-500" aria-hidden="true"></span>
+        Live web leads · Serper + AI
+      </span>
+    </div>
+  </header>
+
+  <main class="mx-auto max-w-6xl px-5 pb-20">
+
+    <!-- ============ HERO ============ -->
+    <section class="pb-8 pt-12 text-center sm:pb-10 sm:pt-16">
+      <p class="inline-flex items-center gap-2 rounded-full border border-indigo-100 bg-indigo-50/70 px-3 py-1 text-xs font-medium text-indigo-700">
+        <span class="h-1.5 w-1.5 rounded-full bg-indigo-500" aria-hidden="true"></span>
+        Prospecting workspace
+      </p>
+      <h1 class="mx-auto mt-5 max-w-3xl text-4xl font-semibold tracking-tight text-slate-900 sm:text-[3.25rem] sm:leading-[1.08]">
+        Turn a blank page into a
+        <span class="bg-gradient-to-r from-indigo-600 to-violet-600 bg-clip-text text-transparent">pipeline.</span>
+      </h1>
+      <p class="mx-auto mt-4 max-w-xl text-base leading-relaxed text-slate-500 sm:text-lg">
+        Tell LeadPass about your business. It searches the live web for real posts and prospects, scores each lead and writes a message tailored to that exact URL.
+      </p>
+    </section>
+
+    <!-- ============ FORM ============ -->
+    <section aria-labelledby="formTitle" class="rounded-3xl border border-slate-200 bg-white p-6 shadow-card sm:p-8">
+      <div class="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h2 id="formTitle" class="text-lg font-semibold tracking-tight text-slate-900">Your business</h2>
+          <p class="mt-1 text-sm text-slate-500">Four quick details — the more specific, the sharper the leads.</p>
+        </div>
+        <button type="button" id="exampleBtn" class="-ml-2.5 rounded-lg px-2.5 py-1.5 text-sm font-medium text-indigo-600 transition-colors hover:bg-indigo-50 hover:text-indigo-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/40 sm:ml-0">
+          Try an example
+        </button>
+      </div>
+
+      <form id="leadForm" novalidate class="mt-6 grid gap-5 sm:grid-cols-2">
+        <div>
+          <label for="bizName" class="mb-1.5 block text-sm font-medium text-slate-700">Business name</label>
+          <input id="bizName" name="bizName" type="text" autocomplete="organization" placeholder="e.g. Harbour Brew Coffee" aria-describedby="bizNameErr"
+            class="w-full rounded-xl border border-slate-200 bg-slate-50/60 px-4 py-3 text-sm text-slate-900 placeholder:text-slate-500 transition focus:border-indigo-400 focus:bg-white focus:outline-none focus:ring-4 focus:ring-indigo-500/10" />
+          <p id="bizNameErr" class="mt-1.5 hidden text-xs font-medium text-rose-600">Please enter your business name.</p>
+        </div>
+
+        <div>
+          <label for="niche" class="mb-1.5 block text-sm font-medium text-slate-700">Industry / niche</label>
+          <input id="niche" name="niche" type="text" placeholder="e.g. specialty coffee &amp; café" aria-describedby="nicheErr"
+            class="w-full rounded-xl border border-slate-200 bg-slate-50/60 px-4 py-3 text-sm text-slate-900 placeholder:text-slate-500 transition focus:border-indigo-400 focus:bg-white focus:outline-none focus:ring-4 focus:ring-indigo-500/10" />
+          <p id="nicheErr" class="mt-1.5 hidden text-xs font-medium text-rose-600">Please enter your industry or niche.</p>
+        </div>
+
+        <div>
+          <label for="location" class="mb-1.5 block text-sm font-medium text-slate-700">Target location</label>
+          <input id="location" name="location" type="text" autocomplete="address-level2" placeholder="e.g. Honiara, Solomon Islands" aria-describedby="locationErr"
+            class="w-full rounded-xl border border-slate-200 bg-slate-50/60 px-4 py-3 text-sm text-slate-900 placeholder:text-slate-500 transition focus:border-indigo-400 focus:bg-white focus:outline-none focus:ring-4 focus:ring-indigo-500/10" />
+          <p id="locationErr" class="mt-1.5 hidden text-xs font-medium text-rose-600">Please enter a target location.</p>
+        </div>
+
+        <div>
+          <label for="offer" class="mb-1.5 block text-sm font-medium text-slate-700">Core offer</label>
+          <input id="offer" name="offer" type="text" placeholder="e.g. office coffee subscriptions" aria-describedby="offerErr"
+            class="w-full rounded-xl border border-slate-200 bg-slate-50/60 px-4 py-3 text-sm text-slate-900 placeholder:text-slate-500 transition focus:border-indigo-400 focus:bg-white focus:outline-none focus:ring-4 focus:ring-indigo-500/10" />
+          <p id="offerErr" class="mt-1.5 hidden text-xs font-medium text-rose-600">Please describe your core offer.</p>
+        </div>
+
+        <div>
+          <label for="dateRange" class="mb-1.5 block text-sm font-medium text-slate-700">Lead freshness</label>
+          <div class="relative">
+            <select id="dateRange" name="dateRange"
+              class="w-full cursor-pointer appearance-none rounded-xl border border-slate-200 bg-slate-50/60 px-4 py-3 pr-10 text-sm text-slate-900 transition focus:border-indigo-400 focus:bg-white focus:outline-none focus:ring-4 focus:ring-indigo-500/10">
+              <option value="qdr:m" selected>Past month</option>
+              <option value="qdr:w">Past week</option>
+              <option value="qdr:y">Past year</option>
+            </select>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="pointer-events-none absolute right-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-500" aria-hidden="true">
+              <path d="M6 9l6 6 6-6" />
+            </svg>
+          </div>
+          <p class="mt-1.5 text-xs leading-relaxed text-slate-500">How recent warm-lead posts must be. Cold prospects are not date-limited.</p>
+        </div>
+
+        <div class="flex flex-col-reverse gap-3 pt-1 sm:col-span-2 sm:flex-row sm:items-center sm:justify-between">
+          <p class="text-xs leading-relaxed text-slate-500">Your LeadPass server searches the live web with Serper, then uses AI to score and write for each result.</p>
+          <button type="submit" id="generateBtn" class="inline-flex shrink-0 items-center justify-center gap-2 rounded-xl bg-slate-900 px-6 py-3 text-sm font-semibold text-white shadow-lg shadow-slate-900/10 transition hover:bg-slate-800 active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-900 focus-visible:ring-offset-2 disabled:cursor-wait disabled:opacity-70">
+            <span id="generateLabel">Generate leads</span>
+            <svg id="generateSpinner" class="hidden h-4 w-4 animate-spin" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+              <circle cx="12" cy="12" r="9" stroke="currentColor" stroke-width="3" opacity="0.25" />
+              <path d="M21 12a9 9 0 0 0-9-9" stroke="currentColor" stroke-width="3" stroke-linecap="round" />
+            </svg>
+            <svg id="generateArrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="h-4 w-4" aria-hidden="true">
+              <path d="M5 12h14" />
+              <path d="M13 6l6 6-6 6" />
+            </svg>
+          </button>
+        </div>
+      </form>
+    </section>
+
+    <!-- ============ RESULTS ============ -->
+    <section id="results" class="mt-8 scroll-mt-24" aria-label="Lead results">
+      <div class="overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-card">
+
+        <!-- Toolbar -->
+        <div class="flex flex-col gap-3 border-b border-slate-100 p-4 sm:p-5 lg:flex-row lg:items-center lg:justify-between">
+          <div id="tablist" role="tablist" aria-label="Lead lists" class="flex w-full flex-col gap-1 rounded-xl bg-slate-100 p-1 sm:inline-flex sm:w-auto sm:flex-row">
+            <button type="button" role="tab" id="tab-warm" aria-selected="true" aria-controls="panel" tabindex="0"
+              class="tab-btn inline-flex w-full items-center gap-2 rounded-lg px-3 py-2 text-[13px] font-medium leading-snug transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/40 sm:w-auto sm:justify-center sm:whitespace-nowrap sm:px-3.5 sm:text-sm">
+              <span class="h-2 w-2 shrink-0 rounded-full bg-amber-500" aria-hidden="true"></span>
+              <span>Warm leads and engagement</span>
+              <span id="count-warm" class="ml-auto rounded-full bg-white/80 px-1.5 py-0.5 text-[11px] font-semibold leading-none text-slate-600 tabular-nums ring-1 ring-slate-200/70 sm:ml-0">0</span>
+            </button>
+            <button type="button" role="tab" id="tab-cold" aria-selected="false" aria-controls="panel" tabindex="-1"
+              class="tab-btn inline-flex w-full items-center gap-2 rounded-lg px-3 py-2 text-[13px] font-medium leading-snug transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/40 sm:w-auto sm:justify-center sm:whitespace-nowrap sm:px-3.5 sm:text-sm">
+              <span class="h-2 w-2 shrink-0 rounded-full bg-sky-500" aria-hidden="true"></span>
+              <span>Cold lead outreach</span>
+              <span id="count-cold" class="ml-auto rounded-full bg-white/80 px-1.5 py-0.5 text-[11px] font-semibold leading-none text-slate-600 tabular-nums ring-1 ring-slate-200/70 sm:ml-0">0</span>
+            </button>
+          </div>
+
+          <div class="flex items-center gap-2">
+            <button type="button" id="newBatch" title="Run a fresh live web search with the same details"
+              class="inline-flex flex-1 items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-medium text-slate-700 transition hover:bg-slate-50 active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/40 disabled:cursor-not-allowed disabled:opacity-50 sm:flex-none" disabled>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" class="h-4 w-4" aria-hidden="true">
+                <path d="M4 4v5h5" />
+                <path d="M20 20v-5h-5" />
+                <path d="M20 9a8 8 0 0 0-14.5-2.5L4 8" />
+                <path d="M4 15a8 8 0 0 0 14.5 2.5L20 16" />
+              </svg>
+              New batch
+            </button>
+            <button type="button" id="exportCsv" title="Download the leads in the active tab as a CSV file"
+              class="inline-flex flex-1 items-center justify-center gap-2 rounded-xl bg-indigo-600 px-4 py-2.5 text-sm font-semibold text-white shadow-sm shadow-indigo-600/20 transition hover:bg-indigo-500 active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:bg-slate-200 disabled:text-slate-400 disabled:shadow-none sm:flex-none" disabled>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" class="h-4 w-4" aria-hidden="true">
+                <path d="M12 4v11" />
+                <path d="M8 11l4 4 4-4" />
+                <path d="M5 19h14" />
+              </svg>
+              Export CSV
+            </button>
+          </div>
+        </div>
+
+        <!-- Panel heading (filled by JS when results exist) -->
+        <div id="panelHead" class="hidden px-5 pb-4 pt-5 sm:px-6"></div>
+
+        <!-- Tab panel -->
+        <div id="panel" role="tabpanel" aria-labelledby="tab-warm" class="px-4 pb-6 sm:px-6 lg:pt-1"></div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="mx-auto max-w-6xl px-5 pb-10 text-center text-xs leading-relaxed text-slate-500">
+    <p>LeadPass · Live leads are searched from the web via Serper and scored by AI; nothing is stored.</p>
+    <p class="mt-1">AI drafts and scores can be imperfect — open each source and review every message before you send it.</p>
+  </footer>
+
+  <div id="toast" role="status" aria-live="polite"
+    class="pointer-events-none fixed bottom-6 left-1/2 z-50 -translate-x-1/2 translate-y-2 rounded-full bg-slate-900 px-4 py-2.5 text-sm font-medium text-white opacity-0 shadow-xl shadow-slate-900/20 transition-all duration-300"></div>
+
+  <noscript>
+    <p class="mx-auto max-w-6xl px-5 pb-6 text-center text-sm text-rose-600">LeadPass needs JavaScript enabled to generate leads.</p>
+  </noscript>
+
+  <script>
+    (() => {
+      'use strict';
+
+      // ---------- Tiny DOM helpers ----------
+      const $ = (sel, root = document) => root.querySelector(sel);
+      const esc = (value) => String(value == null ? '' : value).replace(/[&<>"']/g, (ch) => ({
+        '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
+      }[ch]));
+
+      // ---------- Elements ----------
+      const form = $('#leadForm');
+      const resultsEl = $('#results');
+      const tablist = $('#tablist');
+      const tabBtns = { warm: $('#tab-warm'), cold: $('#tab-cold') };
+      const countEls = { warm: $('#count-warm'), cold: $('#count-cold') };
+      const panelEl = $('#panel');
+      const panelHeadEl = $('#panelHead');
+      const exportBtn = $('#exportCsv');
+      const newBatchBtn = $('#newBatch');
+      const exampleBtn = $('#exampleBtn');
+      const generateBtn = $('#generateBtn');
+      const generateLabel = $('#generateLabel');
+      const generateSpinner = $('#generateSpinner');
+      const generateArrow = $('#generateArrow');
+      const toastEl = $('#toast');
+
+      // ---------- Config ----------
+      const API_URL = '/api/generate-leads';
+      const REQUEST_TIMEOUT_MS = 240000;
+
+      const FIELDS = [
+        { id: 'bizName', key: 'businessName', error: 'Please enter your business name.' },
+        { id: 'niche', key: 'industry', error: 'Please enter your industry or niche.' },
+        { id: 'location', key: 'location', error: 'Please enter a target location.' },
+        { id: 'offer', key: 'coreOffer', error: 'Please describe your core offer.' },
+      ];
+
+      const EXAMPLE = {
+        bizName: 'Harbour Brew Coffee',
+        niche: 'specialty coffee & café',
+        location: 'Honiara, Solomon Islands',
+        offer: 'office coffee subscriptions with weekly delivery',
+      };
+
+      const state = {
+        inputs: null,
+        warm: [],
+        cold: [],
+        tab: 'warm',
+        loading: false,
+        error: '',
+        requestId: 0,
+      };
+
+      // ---------- API response normalisation ----------
+      // Only primitives become text — objects/arrays never turn into "[object Object]".
+      const scalar = (value) => {
+        if (value == null) return '';
+        if (typeof value === 'object') return '';
+        return String(value);
+      };
+
+      const clean = (value, max = 800) => {
+        const text = scalar(value).replace(/\s+/g, ' ').trim();
+        return text.length > max ? text.slice(0, max - 1).trimEnd() + '…' : text;
+      };
+
+      function normaliseIntent(value) {
+        const s = clean(value, 20).toLowerCase();
+        if (s.startsWith('high') || s === 'hot') return 'High';
+        if (s.startsWith('low') || s === 'cold') return 'Low';
+        if (s.startsWith('med') || s === 'warm') return 'Medium';
+        return clean(value, 14) || 'Medium';
+      }
+
+      function normaliseWarm(item) {
+        const contact = normaliseContact(item && (item.contact ?? item.Contact));
+        if (!contact.email && item && item.email) contact.email = clean(item.email, 160);
+        if (!contact.phone && item && item.phone) contact.phone = clean(item.phone, 60);
+        return {
+          title: clean(item && (item.title ?? item.Title), 220),
+          url: safeUrl(item && (item.url ?? item.link ?? item.Url)),
+          snippet: clean(item && (item.snippet ?? item.Snippet), 400),
+          date: clean(item && (item.date ?? item.Date), 60),
+          dateRange: clean(item && (item.dateRange ?? item.DateRange), 10),
+          platform: clean(item && (item.platform ?? item.Platform), 60),
+          contact,
+          intentLevel: normaliseIntent(item && (item.intentLevel ?? item.IntentLevel)),
+          replyScript: clean(item && (item.replyScript ?? item.ReplyScript), 1400),
+        };
+      }
+
+      function normaliseContact(raw) {
+        if (raw && typeof raw === 'object') {
+          const email = clean(raw.email ?? raw.Email, 160);
+          const phone = clean(raw.phone ?? raw.Phone, 60);
+          const url = safeUrl(raw.url ?? raw.Url ?? raw.contactUrl ?? raw.contactPage);
+          return { email, phone, url };
+        }
+        // Backward-compatible: a plain string is treated as an email or phone.
+        const value = clean(raw, 160);
+        if (!value) return { email: '', phone: '', url: '' };
+        const isEmail = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value);
+        const isUrl = /^https?:\/\//i.test(value);
+        if (isUrl) return { email: '', phone: '', url: safeUrl(value) };
+        return { email: isEmail ? value : '', phone: isEmail ? '' : value, url: '' };
+      }
+
+      function normaliseCold(item) {
+        const contact = normaliseContact(item && (item.contact ?? item.Contact));
+        if (!contact.email && item && item.email) contact.email = clean(item.email, 160);
+        if (!contact.phone && item && item.phone) contact.phone = clean(item.phone, 60);
+        if (!contact.url && item && item.contactUrl) contact.url = safeUrl(item.contactUrl);
+        return {
+          title: clean(item && (item.title ?? item.Title), 220),
+          url: safeUrl(item && (item.url ?? item.link ?? item.Url)),
+          snippet: clean(item && (item.snippet ?? item.Snippet), 400),
+          date: clean(item && (item.date ?? item.Date), 60),
+          contact,
+          intentLevel: normaliseIntent(item && (item.intentLevel ?? item.IntentLevel)),
+          outreachMessage: clean(item && (item.outreachMessage ?? item.OutreachMessage), 1400),
+        };
+      }
+
+      // Only allow http(s) links through — never javascript: or data: URLs.
+      function safeUrl(value) {
+        const s = String(value == null ? '' : value).trim();
+        if (!s) return '';
+        try {
+          const u = new URL(s);
+          return (u.protocol === 'http:' || u.protocol === 'https:') ? u.toString() : '';
+        } catch (_) {
+          return '';
+        }
+      }
+
+      function hostOf(value) {
+        try {
+          return new URL(value).hostname.replace(/^www\./, '');
+        } catch (_) {
+          return value;
+        }
+      }
+
+      const hasContent = (row) => Boolean(row.title || row.url || row.replyScript || row.outreachMessage);
+
+      // ---------- Rendering ----------
+      const WARM_HEADERS = [
+        ['Prospect / post', 'lg:col-span-4'],
+        ['Source & context', 'lg:col-span-3'],
+        ['Intent level', 'lg:col-span-2'],
+        ['Tailored reply script', 'lg:col-span-3'],
+      ];
+
+      const COLD_HEADERS = [
+        ['Prospect', 'lg:col-span-3'],
+        ['Source & context', 'lg:col-span-2'],
+        ['Contact', 'lg:col-span-2'],
+        ['Intent level', 'lg:col-span-1'],
+        ['Tailored outreach message', 'lg:col-span-4'],
+      ];
+
+      const ROW_CLASS = 'grid grid-cols-1 gap-3 rounded-2xl border border-slate-200/80 bg-white p-4 shadow-sm animate-fade-up transition-colors lg:-mx-2 lg:grid-cols-12 lg:gap-4 lg:rounded-none lg:border-x-0 lg:border-t-0 lg:border-slate-100 lg:bg-transparent lg:px-2 lg:py-5 lg:shadow-none lg:hover:bg-slate-50/70 lg:last:border-b-0';
+
+      function cell(span, label, inner) {
+        return `
+          <div class="${span} min-w-0">
+            <p class="mb-1 text-[11px] font-semibold uppercase tracking-wider text-slate-500 lg:hidden">${esc(label)}</p>
+            ${inner}
+          </div>`;
+      }
+
+      function intentBadge(level) {
+        const tone = level === 'High'
+          ? 'bg-rose-50 text-rose-700 ring-rose-200'
+          : level === 'Low'
+            ? 'bg-sky-50 text-sky-700 ring-sky-200'
+            : 'bg-amber-50 text-amber-700 ring-amber-200';
+        const dot = level === 'High' ? 'bg-rose-500' : level === 'Low' ? 'bg-sky-500' : 'bg-amber-500';
+        const label = /^(high|medium|low)$/i.test(level) ? `${level} intent` : level;
+        return `<span class="inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-semibold ring-1 ring-inset ${tone}"><span class="h-1.5 w-1.5 rounded-full ${dot}" aria-hidden="true"></span>${esc(label)}</span>`;
+      }
+
+      function messageBlock(text, tab, index) {
+        return `
+          <div class="flex items-start gap-1.5">
+            <p class="min-w-0 flex-1 break-words text-sm leading-relaxed text-slate-700">${esc(text || '—')}</p>
+            <button type="button" class="copy-btn -mr-1 shrink-0 rounded-lg p-1.5 text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/40" data-tab="${tab}" data-idx="${index}" aria-label="Copy message" title="Copy message">
+              <svg class="icon-copy h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <rect x="9" y="9" width="11" height="11" rx="2.5" />
+                <path d="M5.5 15V6.5A2.5 2.5 0 0 1 8 4h8.5" />
+              </svg>
+              <svg class="icon-check hidden h-4 w-4 text-emerald-600" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M5 12.5l4.5 4.5L19 7.5" />
+              </svg>
+            </button>
+          </div>`;
+      }
+
+      function sourceBlock(r) {
+        if (!r.url) {
+          return `<p class="text-sm leading-relaxed text-slate-600">${esc(r.snippet || '—')}</p>`;
+        }
+        const host = hostOf(r.url);
+        return `
+          <a href="${esc(r.url)}" target="_blank" rel="noopener noreferrer nofollow"
+            class="group inline-flex max-w-full items-center gap-1.5 rounded-lg bg-indigo-50/70 px-2.5 py-1 text-xs font-medium text-indigo-700 ring-1 ring-inset ring-indigo-100 transition-colors hover:bg-indigo-100 hover:text-indigo-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/40">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" class="h-3.5 w-3.5 shrink-0" aria-hidden="true">
+              <path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1" />
+              <path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1" />
+            </svg>
+            <span class="truncate">${esc(host)}</span>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="h-3 w-3 shrink-0 opacity-70 transition-transform group-hover:-translate-y-0.5 group-hover:translate-x-0.5" aria-hidden="true">
+              <path d="M7 17L17 7" />
+              <path d="M9 7h8v8" />
+            </svg>
+            <span class="sr-only">(opens in a new tab)</span>
+          </a>
+          <p class="mt-1.5 line-clamp-3 break-words text-xs leading-relaxed text-slate-500">${esc(r.snippet || 'No snippet available.')}</p>`;
+      }
+
+      const RANGE_LABELS = { 'qdr:w': 'Past week', 'qdr:m': 'Past month', 'qdr:y': 'Past year' };
+
+      // How recent a result is: Serper's date field when present, otherwise the
+      // date range the warm result was found within (Serper omits `date` when tbs is used).
+      function dateBadge(r) {
+        const selected = state.inputs && state.inputs.dateRange ? state.inputs.dateRange : '';
+        const fellBack = Boolean(r.dateRange && selected && r.dateRange !== selected);
+        const rangeText = RANGE_LABELS[r.dateRange] || '';
+        const label = r.date
+          ? r.date
+          : (rangeText ? `${rangeText}${fellBack ? ' (wider search)' : ''}` : '');
+        if (!label) return '';
+        const title = r.date
+          ? (fellBack ? `Date posted — wider search used (${rangeText}) because no posts matched the selected freshness` : 'Date posted')
+          : (fellBack
+              ? `No posts matched the selected freshness, so this was found in a wider search: ${rangeText}`
+              : `Found within the selected date range: ${rangeText}`);
+        return `
+          <span class="inline-flex items-center gap-1 whitespace-nowrap rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-600${fellBack ? ' ring-1 ring-inset ring-amber-200' : ''}" title="${esc(title)}">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" class="h-3 w-3 shrink-0" aria-hidden="true">
+              <circle cx="12" cy="12" r="9" />
+              <path d="M12 7v5l3 2" />
+            </svg>
+            ${esc(label)}
+          </span>`;
+      }
+
+      function titleBlock(r, badge) {
+        const title = r.title || r.url || 'Untitled result';
+        const inner = r.url
+          ? `<a href="${esc(r.url)}" target="_blank" rel="noopener noreferrer nofollow" class="break-words text-sm font-semibold text-slate-900 underline-offset-2 transition-colors hover:text-indigo-700 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/40 rounded">${esc(title)}</a>`
+          : `<span class="break-words text-sm font-semibold text-slate-900">${esc(title)}</span>`;
+        return `
+          <div class="flex flex-wrap items-start gap-1.5">
+            <div class="min-w-0 flex-1">${inner}</div>
+            ${badge}
+          </div>`;
+      }
+
+      function freshnessText(r) {
+        if (r.date) return r.date;
+        const selected = state.inputs && state.inputs.dateRange ? state.inputs.dateRange : '';
+        const rangeText = RANGE_LABELS[r.dateRange] || '';
+        if (!rangeText) return '';
+        const fellBack = selected && r.dateRange !== selected;
+        return `${rangeText}${fellBack ? ' (wider search)' : ''}`;
+      }
+
+      // "Reply / DM on [Platform]" action — opens the post so the user can reply right away.
+      function replyActionButton(r) {
+        if (!r.url) return '';
+        const platform = clean(r.platform, 40) || 'the post';
+        return `
+          <a href="${esc(r.url)}" target="_blank" rel="noopener noreferrer nofollow"
+            class="mt-2 inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white shadow-sm transition hover:bg-slate-700 active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-900 focus-visible:ring-offset-2">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" class="h-3.5 w-3.5 shrink-0" aria-hidden="true">
+              <path d="M21 11.5a8.4 8.4 0 0 1-8.5 8.4 8.5 8.5 0 0 1-3.8-.9L3 20.5l1.5-5.4a8.4 8.4 0 0 1-1-4A8.5 8.5 0 0 1 12 2.6a8.5 8.5 0 0 1 9 8.9z" />
+            </svg>
+            <span>Reply / DM on ${esc(platform)}</span>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="h-3 w-3 shrink-0 opacity-80" aria-hidden="true">
+              <path d="M7 17L17 7" />
+              <path d="M9 7h8v8" />
+            </svg>
+            <span class="sr-only">(opens in a new tab)</span>
+          </a>`;
+      }
+
+      // Compact email / phone pills for warm posts that mention contact details.
+      function warmContactLine(contact) {
+        const c = normaliseContact(contact);
+        const items = [];
+        if (c.email) {
+          items.push(`<a href="mailto:${esc(c.email)}" class="inline-flex max-w-full items-center gap-1 break-all rounded-lg bg-indigo-50/70 px-2 py-0.5 text-[11px] font-medium text-indigo-700 ring-1 ring-inset ring-indigo-100 transition-colors hover:bg-indigo-100">${esc(c.email)}</a>`);
+        }
+        if (c.phone) {
+          const telHref = 'tel:' + String(c.phone).replace(/[^\d+]/g, '');
+          items.push(`<a href="${esc(telHref)}" class="inline-flex items-center gap-1 whitespace-nowrap rounded-lg bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-700 transition-colors hover:bg-slate-200">${esc(c.phone)}</a>`);
+        }
+        if (!items.length) return '';
+        return `<div class="mt-1.5 flex flex-wrap items-center gap-1.5">${items.join('')}</div>`;
+      }
+
+      function warmRowHtml(r, i) {
+        const platformBadge = r.platform ? `<span class="rounded-full bg-amber-50 px-2 py-0.5 text-[11px] font-medium text-amber-700 ring-1 ring-inset ring-amber-200/70">${esc(r.platform)}</span>` : '';
+        const dateHtml = dateBadge(r);
+        return `
+          <div class="${ROW_CLASS}" style="animation-delay:${i * 35}ms">
+            <div class="min-w-0 lg:col-span-4">
+              ${titleBlock(r, platformBadge)}
+              ${dateHtml ? `<div class="mt-1.5">${dateHtml}</div>` : ''}
+              ${replyActionButton(r)}
+              ${warmContactLine(r.contact)}
+            </div>
+            ${cell('lg:col-span-3', 'Source & context', sourceBlock(r))}
+            ${cell('lg:col-span-2', 'Intent level', intentBadge(r.intentLevel))}
+            ${cell('lg:col-span-3', 'Tailored reply script', messageBlock(r.replyScript, 'warm', i))}
+          </div>`;
+      }
+
+      function contactBlock(contact) {
+        // Accept the object shape { email, phone, url } — and never render "[object Object]".
+        const raw = contact && typeof contact === 'object' ? contact : normaliseContact(contact);
+        const c = {
+          email: clean(raw.email ?? raw.Email, 160),
+          phone: clean(raw.phone ?? raw.Phone, 60),
+          url: safeUrl(raw.url ?? raw.Url ?? raw.contactUrl ?? raw.contactPage),
+        };
+        const items = [];
+        if (c.email) {
+          items.push(`
+            <a href="mailto:${esc(c.email)}" class="inline-flex max-w-full items-center gap-1.5 break-all rounded-lg bg-indigo-50/70 px-2.5 py-1 text-xs font-medium text-indigo-700 ring-1 ring-inset ring-indigo-100 transition-colors hover:bg-indigo-100 hover:text-indigo-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/40">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" class="h-3.5 w-3.5 shrink-0" aria-hidden="true">
+                <rect x="3" y="5" width="18" height="14" rx="2.5" />
+                <path d="M4 7l8 6 8-6" />
+              </svg>
+              <span class="truncate">${esc(c.email)}</span>
+            </a>`);
+        }
+        if (c.phone) {
+          const telHref = 'tel:' + String(c.phone).replace(/[^\d+]/g, '');
+          items.push(`
+            <a href="${esc(telHref)}" class="inline-flex max-w-full items-center gap-1.5 whitespace-nowrap rounded-lg bg-slate-100 px-2.5 py-1 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/40">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" class="h-3.5 w-3.5 shrink-0" aria-hidden="true">
+                <path d="M5 4h4l1.5 4-2.2 1.4a12 12 0 0 0 6.3 6.3L16 13.5l4 1.5v4a1.5 1.5 0 0 1-1.6 1.5A16 16 0 0 1 3.5 5.6 1.5 1.5 0 0 1 5 4z" />
+              </svg>
+              ${esc(c.phone)}
+            </a>`);
+        }
+        if (c.url) {
+          const host = hostOf(c.url);
+          items.push(`
+            <a href="${esc(c.url)}" target="_blank" rel="noopener noreferrer nofollow" class="inline-flex max-w-full items-center gap-1.5 rounded-lg bg-slate-100 px-2.5 py-1 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/40" title="${esc(c.url)}">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" class="h-3.5 w-3.5 shrink-0" aria-hidden="true">
+                <path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1" />
+                <path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1" />
+              </svg>
+              <span class="truncate">Contact page · ${esc(host)}</span>
+            </a>`);
+        }
+        if (!items.length) return `<span class="text-sm text-slate-500">—</span>`;
+        return `<div class="flex flex-wrap items-center gap-1.5">${items.join('')}</div>`;
+      }
+
+      function coldRowHtml(r, i) {
+        const dateHtml = dateBadge(r);
+        return `
+          <div class="${ROW_CLASS}" style="animation-delay:${i * 35}ms">
+            <div class="min-w-0 lg:col-span-3">
+              ${titleBlock(r, '')}
+              ${dateHtml ? `<div class="mt-1.5">${dateHtml}</div>` : ''}
+            </div>
+            ${cell('lg:col-span-2', 'Source & context', sourceBlock(r))}
+            ${cell('lg:col-span-2', 'Contact', contactBlock(r.contact))}
+            ${cell('lg:col-span-1', 'Intent level', intentBadge(r.intentLevel))}
+            ${cell('lg:col-span-4', 'Tailored outreach message', messageBlock(r.outreachMessage, 'cold', i))}
+          </div>`;
+      }
+
+      function emptyStateHtml() {
+        return `
+          <div class="flex flex-col items-center justify-center rounded-2xl border border-dashed border-slate-200 bg-slate-50/60 px-6 py-14 text-center">
+            <div class="grid h-12 w-12 place-items-center rounded-2xl bg-white text-indigo-500 shadow-sm ring-1 ring-slate-200">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" class="h-6 w-6" aria-hidden="true">
+                <path d="M16 19v-1.5a3.5 3.5 0 0 0-3.5-3.5h-5A3.5 3.5 0 0 0 4 17.5V19" />
+                <circle cx="10" cy="8" r="3" />
+                <path d="M20 19v-1.5a3.5 3.5 0 0 0-2.6-3.4" />
+                <path d="M15.5 5.1a3 3 0 0 1 0 5.8" />
+              </svg>
+            </div>
+            <h3 class="mt-4 text-base font-semibold text-slate-900">Your live leads will show up here</h3>
+            <p class="mt-1.5 max-w-md text-sm leading-relaxed text-slate-500">Fill in your business details above and hit <span class="font-medium text-slate-700">Generate leads</span>. LeadPass searches the web for real posts and prospects, scores each one and writes a tailored message.</p>
+          </div>`;
+      }
+
+      function loadingHtml() {
+        const name = state.inputs && state.inputs.businessName ? esc(state.inputs.businessName) : 'your business';
+        const bars = [0, 1, 2].map(() => `
+          <div class="rounded-2xl border border-slate-200/80 bg-white p-4 lg:rounded-none lg:border-x-0 lg:border-t-0 lg:border-slate-100 lg:px-2 lg:py-5">
+            <div class="animate-pulse space-y-2.5">
+              <div class="h-3.5 w-1/3 rounded bg-slate-200"></div>
+              <div class="h-3 w-full rounded bg-slate-100"></div>
+              <div class="h-3 w-4/5 rounded bg-slate-100"></div>
+            </div>
+          </div>`).join('');
+        return `
+          <div class="flex flex-col items-center pb-2 pt-6 text-center">
+            <span class="grid h-11 w-11 place-items-center rounded-2xl bg-indigo-50 text-indigo-600">
+              <svg class="h-5 w-5 animate-spin" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                <circle cx="12" cy="12" r="9" stroke="currentColor" stroke-width="3" opacity="0.25" />
+                <path d="M21 12a9 9 0 0 0-9-9" stroke="currentColor" stroke-width="3" stroke-linecap="round" />
+              </svg>
+            </span>
+            <p class="mt-3 text-sm font-semibold text-slate-900">Searching the live web for ${name}…</p>
+            <p class="mt-1 text-sm text-slate-500">Finding real posts and prospects with Serper, then scoring each lead and writing a tailored message. This can take 30–90 seconds.</p>
+          </div>
+          <div class="mt-5 space-y-3 lg:space-y-0">${bars}</div>`;
+      }
+
+      function errorHtml() {
+        return `
+          <div class="flex flex-col items-center justify-center rounded-2xl border border-rose-200 bg-rose-50/60 px-6 py-12 text-center">
+            <div class="grid h-12 w-12 place-items-center rounded-2xl bg-white text-rose-500 shadow-sm ring-1 ring-rose-200">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" class="h-6 w-6" aria-hidden="true">
+                <path d="M12 8v5" />
+                <circle cx="12" cy="16.5" r="0.6" fill="currentColor" />
+                <path d="M10.3 4.2L2.9 17a2 2 0 0 0 1.7 3h14.8a2 2 0 0 0 1.7-3L13.7 4.2a2 2 0 0 0-3.4 0z" />
+              </svg>
+            </div>
+            <h3 class="mt-4 text-base font-semibold text-slate-900">Couldn't generate leads</h3>
+            <p class="mt-1.5 max-w-lg break-words text-sm leading-relaxed text-rose-700">${esc(state.error)}</p>
+            <button type="button" data-action="retry" class="mt-5 inline-flex items-center gap-2 rounded-xl bg-slate-900 px-5 py-2.5 text-sm font-semibold text-white transition hover:bg-slate-800 active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-900 focus-visible:ring-offset-2">
+              Try again
+            </button>
+          </div>`;
+      }
+
+      function setBusy(busy) {
+        generateBtn.disabled = busy;
+        generateLabel.textContent = busy ? 'Generating…' : 'Generate leads';
+        generateSpinner.classList.toggle('hidden', !busy);
+        generateArrow.classList.toggle('hidden', busy);
+        resultsEl.setAttribute('aria-busy', busy ? 'true' : 'false');
+      }
+
+      function renderTabs() {
+        countEls.warm.textContent = state.warm.length;
+        countEls.cold.textContent = state.cold.length;
+
+        Object.entries(tabBtns).forEach(([key, btn]) => {
+          const active = state.tab === key;
+          btn.setAttribute('aria-selected', active ? 'true' : 'false');
+          btn.tabIndex = active ? 0 : -1;
+          btn.disabled = state.loading;
+          btn.classList.toggle('bg-white', active);
+          btn.classList.toggle('text-slate-900', active);
+          btn.classList.toggle('shadow-sm', active);
+          btn.classList.toggle('text-slate-600', !active);
+          btn.classList.toggle('hover:text-slate-900', !active);
+        });
+
+        panelEl.setAttribute('aria-labelledby', state.tab === 'warm' ? 'tab-warm' : 'tab-cold');
+      }
+
+      function renderPanel() {
+        const rows = state[state.tab];
+        const hasRows = rows.length > 0;
+        const hasResults = state.warm.length + state.cold.length > 0;
+
+        exportBtn.disabled = state.loading || !hasRows;
+        newBatchBtn.disabled = state.loading || !state.inputs || !hasResults;
+
+        if (state.loading) {
+          panelHeadEl.classList.add('hidden');
+          panelHeadEl.innerHTML = '';
+          panelEl.innerHTML = loadingHtml();
+          return;
+        }
+
+        if (state.error) {
+          panelHeadEl.classList.add('hidden');
+          panelHeadEl.innerHTML = '';
+          panelEl.innerHTML = errorHtml();
+          return;
+        }
+
+        if (!hasRows) {
+          panelHeadEl.classList.add('hidden');
+          panelHeadEl.innerHTML = '';
+          panelEl.innerHTML = emptyStateHtml();
+          return;
+        }
+
+        const ctx = state.inputs;
+        const isWarm = state.tab === 'warm';
+
+        panelHeadEl.classList.remove('hidden');
+        panelHeadEl.innerHTML = isWarm
+          ? `<h3 class="text-base font-semibold tracking-tight text-slate-900">Warm leads and engagement for ${esc(ctx.businessName)}</h3>
+             <p class="mt-1 text-sm leading-relaxed text-slate-500">${rows.length} live results from the web, highest intent first — open the source, then send the reply script tailored to that post.</p>`
+          : `<h3 class="text-base font-semibold tracking-tight text-slate-900">Cold lead outreach in ${esc(ctx.location)}</h3>
+             <p class="mt-1 text-sm leading-relaxed text-slate-500">${rows.length} live prospects found on the web, best fit first — open the source, then send the outreach message tailored to that page.</p>`;
+
+        const headers = isWarm ? WARM_HEADERS : COLD_HEADERS;
+        const headHtml = headers.map(([label, span]) => `<div class="${span}">${label}</div>`).join('');
+        const rowsHtml = rows.map((r, i) => (isWarm ? warmRowHtml(r, i) : coldRowHtml(r, i))).join('');
+
+        panelEl.innerHTML = `
+          <div class="hidden lg:grid lg:grid-cols-12 lg:gap-4 lg:-mx-2 lg:px-2 lg:pb-2 lg:text-[11px] lg:font-semibold lg:uppercase lg:tracking-wider lg:text-slate-500">${headHtml}</div>
+          <div class="space-y-3 lg:space-y-0">${rowsHtml}</div>
+          <p class="mt-5 px-1 text-xs leading-relaxed text-slate-500">Live results from Google (via Serper), scored and drafted by AI — open each source and double-check before you send.</p>`;
+      }
+
+      function render() {
+        setBusy(state.loading);
+        renderTabs();
+        renderPanel();
+      }
+
+      // ---------- API call ----------
+      function describeError(err) {
+        if (err && err.name === 'AbortError') {
+          return 'The AI took too long to respond. Try again, or switch to a faster model in server.js.';
+        }
+        if (err instanceof TypeError) {
+          if (window.location.protocol === 'file:') {
+            return 'Could not reach the LeadPass server. Run "node server.js" in the leadpass folder, then open http://localhost:3000 instead of opening this file directly.';
+          }
+          return 'Could not reach the LeadPass server. Make sure it is running (node server.js) and try again.';
+        }
+        return (err && err.message) || 'Something went wrong while generating leads.';
+      }
+
+      async function generateLeads(inputs) {
+        const requestId = ++state.requestId;
+        state.inputs = inputs;
+        state.loading = true;
+        state.error = '';
+        state.warm = [];
+        state.cold = [];
+        state.tab = 'warm';
+        render();
+        scrollToResults();
+
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+
+        try {
+          const res = await fetch(API_URL, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(inputs),
+            signal: controller.signal,
+          });
+
+          let data = null;
+          try { data = await res.json(); } catch (_) { /* non-JSON error page */ }
+
+          if (!res.ok) {
+            const detail = data && data.error ? data.error : `Server responded with status ${res.status}.`;
+            throw new Error(detail);
+          }
+          if (!data || !Array.isArray(data.warmLeads) || !Array.isArray(data.coldLeads)) {
+            throw new Error('The server returned an unexpected response shape.');
+          }
+          if (requestId !== state.requestId) return;
+
+          state.warm = data.warmLeads.map(normaliseWarm).filter(hasContent);
+          state.cold = data.coldLeads.map(normaliseCold).filter(hasContent);
+          if (!state.warm.length && !state.cold.length) {
+            throw new Error('The AI returned no leads. Add a little more detail and try again.');
+          }
+          state.tab = state.warm.length ? 'warm' : 'cold';
+        } catch (err) {
+          if (requestId !== state.requestId) return;
+          state.error = describeError(err);
+        } finally {
+          clearTimeout(timer);
+          if (requestId === state.requestId) {
+            state.loading = false;
+            render();
+          }
+        }
+      }
+
+      function scrollToResults() {
+        requestAnimationFrame(() => {
+          const top = resultsEl.getBoundingClientRect().top;
+          if (top > window.innerHeight * 0.55 || top < 0) {
+            resultsEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
+          }
+        });
+      }
+
+      // ---------- Form handling ----------
+      function setFieldError(field, invalid) {
+        const input = document.getElementById(field.id);
+        const err = document.getElementById(field.id + 'Err');
+        if (invalid) input.setAttribute('aria-invalid', 'true');
+        else input.removeAttribute('aria-invalid');
+        if (err) err.classList.toggle('hidden', !invalid);
+      }
+
+      function readForm() {
+        const values = {};
+        let firstInvalid = null;
+
+        FIELDS.forEach((field) => {
+          const input = document.getElementById(field.id);
+          const value = input.value.trim().replace(/\s+/g, ' ');
+          values[field.key] = value;
+          const invalid = value.length === 0;
+          setFieldError(field, invalid);
+          if (invalid && !firstInvalid) firstInvalid = input;
+        });
+
+        if (firstInvalid) {
+          firstInvalid.focus();
+          return null;
+        }
+
+        const rangeSelect = $('#dateRange');
+        values.dateRange = rangeSelect ? rangeSelect.value : 'qdr:m';
+        return values;
+      }
+
+      function generateFromForm() {
+        if (state.loading) return;
+        const inputs = readForm();
+        if (!inputs) return;
+        generateLeads(inputs);
+      }
+
+      form.addEventListener('submit', (event) => {
+        event.preventDefault();
+        generateFromForm();
+      });
+
+      FIELDS.forEach((field) => {
+        const input = document.getElementById(field.id);
+        input.addEventListener('input', () => {
+          if (input.getAttribute('aria-invalid') === 'true' && input.value.trim()) {
+            setFieldError(field, false);
+          }
+        });
+      });
+
+      exampleBtn.addEventListener('click', () => {
+        Object.entries(EXAMPLE).forEach(([id, value]) => {
+          document.getElementById(id).value = value;
+        });
+        FIELDS.forEach((field) => setFieldError(field, false));
+        generateFromForm();
+      });
+
+      // ---------- Tabs ----------
+      function setTab(tab) {
+        if (state.loading || state.tab === tab) return;
+        state.tab = tab;
+        render();
+      }
+
+      Object.entries(tabBtns).forEach(([key, btn]) => {
+        btn.addEventListener('click', () => setTab(key));
+      });
+
+      tablist.addEventListener('keydown', (event) => {
+        if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+        if (state.loading) return;
+        event.preventDefault();
+        const next = state.tab === 'warm' ? 'cold' : 'warm';
+        setTab(next);
+        tabBtns[next].focus();
+      });
+
+      // ---------- New batch / retry ----------
+      newBatchBtn.addEventListener('click', () => {
+        if (state.loading || !state.inputs) return;
+        generateLeads(state.inputs);
+      });
+
+      panelEl.addEventListener('click', async (event) => {
+        const retry = event.target.closest('[data-action="retry"]');
+        if (retry) {
+          if (!state.loading && state.inputs) generateLeads(state.inputs);
+          return;
+        }
+
+        const btn = event.target.closest('.copy-btn');
+        if (!btn) return;
+
+        const tab = btn.dataset.tab;
+        const idx = Number(btn.dataset.idx);
+        const row = state[tab] && state[tab][idx];
+        if (!row) return;
+
+        const text = tab === 'warm' ? row.replyScript : row.outreachMessage;
+        const ok = await copyText(text);
+        if (!ok) {
+          toast('Could not copy — select the message text manually');
+          return;
+        }
+
+        const copyIcon = btn.querySelector('.icon-copy');
+        const checkIcon = btn.querySelector('.icon-check');
+        copyIcon.classList.add('hidden');
+        checkIcon.classList.remove('hidden');
+        toast('Message copied to clipboard');
+
+        setTimeout(() => {
+          if (!btn.isConnected) return;
+          copyIcon.classList.remove('hidden');
+          checkIcon.classList.add('hidden');
+        }, 1600);
+      });
+
+      async function copyText(text) {
+        try {
+          if (navigator.clipboard && window.isSecureContext) {
+            await navigator.clipboard.writeText(text);
+            return true;
+          }
+        } catch (_) { /* fall through to legacy path */ }
+
+        try {
+          const ta = document.createElement('textarea');
+          ta.value = text;
+          ta.setAttribute('readonly', '');
+          ta.style.position = 'fixed';
+          ta.style.opacity = '0';
+          document.body.appendChild(ta);
+          ta.select();
+          const ok = document.execCommand('copy');
+          ta.remove();
+          return ok;
+        } catch (_) {
+          return false;
+        }
+      }
+
+      // ---------- CSV export ----------
+      function csvCell(value) {
+        // Scalars only — objects/arrays become empty instead of "[object Object]".
+        const s = value == null ? '' : (typeof value === 'object' ? '' : String(value));
+        return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+      }
+
+      function slugify(value) {
+        const out = String(value)
+          .toLowerCase()
+          .normalize('NFKD')
+          .replace(/[^a-z0-9]+/g, '-')
+          .replace(/^-+|-+$/g, '');
+        return out || 'export';
+      }
+
+      exportBtn.addEventListener('click', () => {
+        const isWarm = state.tab === 'warm';
+        const rows = state[state.tab];
+        if (!rows.length || !state.inputs) return;
+
+        const header = isWarm
+          ? ['Prospect/Post Title', 'Source URL', 'Snippet/Context', 'Date Posted', 'Platform', 'Email', 'Phone', 'Intent Level', 'Reply Script']
+          : ['Prospect Title', 'Source URL', 'Snippet/Context', 'Date Posted', 'Email', 'Phone', 'Contact Page', 'Intent Level', 'Outreach Message'];
+
+        const body = rows.map((r) => {
+          // Export the contact object as clean text columns — never "[object Object]".
+          const raw = r.contact && typeof r.contact === 'object' ? r.contact : normaliseContact(r.contact);
+          const email = clean(raw.email ?? raw.Email, 160);
+          const phone = clean(raw.phone ?? raw.Phone, 60);
+          if (isWarm) {
+            return [r.title, r.url, r.snippet, freshnessText(r), r.platform, email, phone, r.intentLevel, r.replyScript];
+          }
+          return [
+            r.title,
+            r.url,
+            r.snippet,
+            freshnessText(r),
+            email,
+            phone,
+            scalar(raw.url ?? raw.Url ?? raw.contactUrl ?? raw.contactPage),
+            r.intentLevel,
+            r.outreachMessage,
+          ];
+        });
+
+        const csv = [header, ...body].map((row) => row.map(csvCell).join(',')).join('\r\n');
+        const blob = new Blob(['\uFEFF' + csv], { type: 'text/csv;charset=utf-8;' });
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = `leadpass-${isWarm ? 'warm-leads' : 'cold-outreach'}-${slugify(state.inputs.businessName)}.csv`;
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 1500);
+
+        toast(`Exported ${rows.length} ${isWarm ? 'warm leads' : 'cold prospects'} to CSV`);
+      });
+
+      // ---------- Toast ----------
+      let toastTimer = null;
+      function toast(message) {
+        toastEl.textContent = message;
+        toastEl.classList.remove('opacity-0', 'translate-y-2');
+        clearTimeout(toastTimer);
+        toastTimer = setTimeout(() => {
+          toastEl.classList.add('opacity-0', 'translate-y-2');
+        }, 2400);
+      }
+
+      // ---------- Init ----------
+      render();
+    })();
+  </script>
+</body>
+</html>
