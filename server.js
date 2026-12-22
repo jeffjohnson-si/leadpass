@@ -126,19 +126,21 @@ Return ONLY valid JSON matching this exact structure:
   ],
   "coldLeads": [
     {
-      "targetProfile": "specific organisation, B2B partner or decision-maker in the target location that would buy or partner with the core offer (e.g., tour operators, hotels, corporate offices, event planners, schools, local businesses) — not individual consumers or random social media posts",
-      "searchQuery": "Google query that finds the organisation's OWN official website or contact page so an email or phone can be extracted — use terms like \\"contact us\\", \\"email\\", \\"@\\", \\"phone\\", or inurl:contact (e.g., \\"tour operators\\" \\"Honiara\\" \\"contact us\\", or \\"hotels\\" \\"Honiara\\" email @). Prefer official company websites; only fall back to site:linkedin.com/company if no real website is likely",
-      "painPoint": "specific gap or problem that organisation likely has right now",
-      "outreachMessage": "hyper-personalized 3-sentence cold DM or email pitching the core offer to that organisation or decision-maker"
+      "targetProfile": "specific downstream organisation or decision-maker in the target location that BUYS or uses the core offer — an organisation in a DIFFERENT industry from the user's own, never a competitor (e.g., if the user sells packaging, target skincare brands, coffee roasters, luxury gift basket companies, candle brands or e-commerce subscription brands; if the user makes steel buildings, target glamping resorts, self-storage developers or agricultural farms)",
+      "searchQuery": "Google query that finds that BUYER organisation's OWN official website or contact page so an email or phone can be extracted — search for the downstream buyer industry (NOT the user's own industry), using terms like \\"contact us\\", \\"email\\", \\"@\\", \\"phone\\", or inurl:contact (e.g., \\"skincare brands\\" \\"Honiara\\" \\"contact us\\", or \\"coffee roasters\\" \\"Honiara\\" email @). Prefer official company websites; only fall back to site:linkedin.com/company if no real website is likely",
+      "painPoint": "specific gap or problem that buyer organisation likely has right now",
+      "outreachMessage": "hyper-personalized 3-sentence cold DM or email pitching the core offer to that buyer organisation or decision-maker"
     }
   ]
 }
-Provide 5 items for warmLeads and 5 items for coldLeads. For coldLeads, think about who would BUY or PARTNER with the core offer: organisations, B2B partners and decision-makers with a real website or contact page — not random social media posts or individual consumers. Cold searchQuery values must target actual company websites / contact pages (not only LinkedIn or Crunchbase directory pages) so real emails and phone numbers can be found. Do not include markdown formatting or extra text outside the JSON.`;
+Provide 5 items for warmLeads and 5 items for coldLeads. For coldLeads, think about who would BUY or PARTNER with the core offer: downstream buyer organisations in OTHER industries (not competitors), B2B partners and decision-makers with a real website or contact page — not random social media posts or individual consumers.
+STRICT RULE for coldLeads: never search for the user's own industry keywords or for businesses that manufacture or sell the same product/service as the user (e.g., if the user IS a packaging manufacturer, never search for "custom packaging manufacturer"; if the user IS a steel building factory, never search for "steel building manufacturer"). Instead, identify the downstream buyer industries that purchase coreOffer (examples: for a packaging manufacturer, skincare brands, coffee roasters, luxury gift basket companies, candle brands and e-commerce subscription brands; for a steel building factory, glamping resorts, self-storage developers and agricultural farms) and generate search queries targeting those buyers' websites and contact pages — never competitors' websites.
+Cold searchQuery values must target actual company websites / contact pages (not only LinkedIn or Crunchbase directory pages) so real emails and phone numbers can be found. Do not include markdown formatting or extra text outside the JSON.`;
 
 function buildUserPrompt(input) {
   return [
     `Business name: ${input.businessName}`,
-    `Industry / niche: ${input.industry}`,
+    `Industry / niche (the user's own industry — never target this industry as cold buyers): ${input.industry}`,
     `Target location: ${input.location}`,
     `Core offer: ${input.coreOffer}`,
     '',
@@ -155,8 +157,8 @@ For each WARM result (someone already posting, asking or talking about this need
 - replyScript: a natural, helpful 2-sentence reply or DM the business could send in response to that specific post — or, when the result is a public post/video found via a comment-section query (Instagram, TikTok, YouTube, Facebook, Reddit), a reply the business can post directly under the buyer's comment. Reference a concrete detail from this result's title or snippet (quote or paraphrase it) so it is clearly written for that exact URL.
 
 For each COLD result (an organisation, B2B partner or decision-maker to approach):
-- intentLevel: how well this prospect fits the offer — "High", "Medium" or "Low".
-- outreachMessage: a hyper-personalized 3-sentence cold DM or email pitching the core offer to that specific organisation or decision-maker. Reference a concrete detail from this result's title or snippet (quote or paraphrase it) so it is clearly written for that exact URL.
+- intentLevel: how well this prospect fits as a BUYER or partner for the core offer — "High", "Medium" or "Low". Mark any company that manufactures or sells the exact same product/service as the user's industry (a direct competitor) as "Low". Low-intent cold results are discarded before display.
+- outreachMessage: a hyper-personalized 3-sentence cold DM or email pitching the core offer to that specific buyer organisation or decision-maker. Reference a concrete detail from this result's title or snippet (quote or paraphrase it) so it is clearly written for that exact URL.
 
 Return ONLY valid JSON in this exact structure:
 {
@@ -171,6 +173,8 @@ Return ONLY valid JSON in this exact structure:
 Rules:
 - Return exactly one entry for every id in the input, using the same ids.
 - intentLevel must be "High", "Medium" or "Low".
+- Warm reply perspective (STRICT RULE): write every reply strictly from the perspective of the user's businessName (never adopt the location or identity of a competitor mentioned in the search snippet).
+- Cold competitor check: any company that manufactures or sells the exact same product/service as the user's industry is a competitor, not a buyer — mark it "Low".
 - Every message must be unique and human-sounding: never reuse the same wording or a generic template across results, and never leave a result without a message.
 - replyScript: max 60 words. outreachMessage: max 80 words.
 - No placeholders like [Name], [Company] or {name}; write every message so it can be sent as-is.
@@ -190,7 +194,7 @@ function buildScoringPrompt(input, results) {
 
   return [
     `Business name: ${input.businessName}`,
-    `Industry / niche: ${input.industry}`,
+    `Industry / niche (the user's own industry — companies in this same industry are competitors, not cold buyers): ${input.industry}`,
     `Target location: ${input.location}`,
     `Core offer: ${input.coreOffer}`,
     '',
@@ -381,12 +385,13 @@ async function callChatModel({ system, user, maxTokens = 4000, temperature = 0.7
 // Warm leads: genuine buyers across the platforms where people actually ask for
 // supplier recommendations — Reddit and Quora/Houzz get 4 of the 5 query slots.
 const WARM_INTENT_PHRASES = '("anyone recommend" OR "can anyone recommend" OR "looking for recommendations" OR "where can I buy" OR "looking to buy" OR "looking for a supplier" OR "looking for a manufacturer" OR "looking for quotes")';
-// Buyer comments left under social posts / videos — where people ask how to buy.
-const WARM_COMMENT_PHRASES = '("where can i buy" OR "how much is this" OR "send me the link" OR "do you ship to" OR "looking for a supplier" OR "price please")';
+// Short, natural buyer comments left under Reddit threads / YouTube videos —
+// Reddit and YouTube expose full comment threads to Google Search.
+const WARM_COMMENT_PHRASES = '("where did you get" OR "where can i get" OR "who is your supplier" OR "do you ship to" OR "how much for")';
 // One platform-targeted warm query per entry — 5 post/social queries + 2 dedicated
 // comment-section queries per run:
-// 2 × Reddit, 2 × Quora/Houzz, 1 × X/Twitter/Facebook, 2 × comment sections
-// (Reddit, Facebook, Instagram, TikTok, YouTube).
+// 2 × Reddit, 2 × Quora/Houzz, 1 × X/Twitter/Facebook, 1 × Reddit comments,
+// 1 × YouTube comments.
 const WARM_PLATFORMS = [
   { key: 'reddit', label: 'Reddit', site: 'site:reddit.com' },
   { key: 'reddit', label: 'Reddit', site: 'site:reddit.com' },
@@ -395,15 +400,15 @@ const WARM_PLATFORMS = [
   { key: 'social', label: 'X / Facebook', site: '(site:x.com OR site:twitter.com OR site:facebook.com)' },
   {
     key: 'comment',
-    label: 'Comment sections',
-    site: '(site:reddit.com OR site:facebook.com OR site:instagram.com OR site:tiktok.com OR site:youtube.com)',
+    label: 'Reddit comments',
+    site: 'site:reddit.com',
     phrases: WARM_COMMENT_PHRASES,
     sourceType: 'Comment',
   },
   {
     key: 'comment',
-    label: 'Comment sections',
-    site: '(site:facebook.com OR site:instagram.com OR site:tiktok.com OR site:youtube.com)',
+    label: 'YouTube comments',
+    site: 'site:https://youtube.com',
     phrases: WARM_COMMENT_PHRASES,
     sourceType: 'Comment',
   },
@@ -421,7 +426,7 @@ function cleanWarmKeyword(keyword) {
 /**
  * Build the 7 platform-targeted warm search queries for a run:
  *   Reddit, Quora/Houzz, X/Twitter/Facebook, plus 2 comment-section queries
- *   covering Reddit, Facebook, Instagram, TikTok and YouTube.
+ *   covering Reddit comments and YouTube comments.
  * Each combines the business keyword + city + buyer-intent phrases + the platform site: operator.
  * Comment queries are tagged sourceType: 'Comment'.
  */
@@ -855,7 +860,7 @@ const BUYER_INTENT = /\b(?:(?:i\s+am|i(?:'|\u2019)m|we\s+are|we(?:'|\u2019)re)\s
 // Explicit buyer question/comment phrases left in public comment sections — required
 // before Instagram / TikTok / YouTube results are accepted, and enough on their own
 // to count as buyer intent on any warm platform.
-const COMMENT_BUYER_INTENT = /\b(?:where\s+can\s+i\s+(?:buy|get|order)|how\s+much\s+is\s+(?:this|it|that)|send\s+me\s+the\s+link|do\s+you\s+ship\s+to|looking\s+for\s+a\s+(?:suppliers?|manufacturers?|vendors?)|price\s+please)\b/i;
+const COMMENT_BUYER_INTENT = /\b(?:where\s+did\s+you\s+get|where\s+can\s+i\s+(?:get|buy|order)|who\s+is\s+your\s+supplier|do\s+you\s+ship\s+to|how\s+much\s+(?:for|is\s+(?:this|it|that))|send\s+me\s+the\s+link|looking\s+for\s+a\s+(?:suppliers?|manufacturers?|vendors?)|price\s+please)\b/i;
 // Directory / SEO / review / listicle words that mark a page as not a genuine buyer post.
 const WARM_BLOCKED_WORDS = /\b(?:reviews?|verified\s+operators?|director(?:y|ies)|contact\s+lists?|pdfs?|seo|guides?)\b/i;
 // Seller call-to-actions and factory-ad phrases — competitors masking ads as questions.
@@ -1325,7 +1330,10 @@ function mergeScored(scored, results, input) {
         intentLevel: normaliseIntent(s.intentLevel),
         outreachMessage: msg,
       };
-    });
+    })
+    // Keep only High and Medium intent cold prospects — Low-intent results
+    // (competitors who make/sell the same product/service, poor fits) never reach the UI or CSV.
+    .filter((lead) => lead.intentLevel !== 'Low');
 
   const rank = { High: 0, Medium: 1, Low: 2 };
   const sortRows = (rows) => rows.slice().sort((a, b) => (rank[a.intentLevel] ?? 1) - (rank[b.intentLevel] ?? 1));
