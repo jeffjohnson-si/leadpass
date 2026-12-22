@@ -478,6 +478,54 @@ function buildColdQuery(item) {
   };
 }
 
+// Cold leads must never come back empty: when the planned cold queries yield
+// fewer than MIN_COLD_RESULTS live results, run 2 clean, broad fallback queries
+// against the downstream buyer industries (no restrictive operators) and top up
+// to MAX_COLD_RESULTS prospects.
+const MIN_COLD_RESULTS = 3;
+const MAX_COLD_RESULTS = 6;
+const COLD_FALLBACK_PER_QUERY = 5;
+
+// Turn a cold targetProfile like "Skincare brands in Sydney (e-commerce)" into a
+// clean buyer-industry phrase ("Skincare brands") for broad fallback queries.
+function cleanBuyerIndustry(value, location = '') {
+  let text = cleanSpaces(value);
+  if (!text) return '';
+  text = text.replace(/\([^)]*\)/g, ' ');
+  text = text.split(/\s[—–-]\s|;|,|\b(?:that|who|which|with|looking|needing|seeking)\b/i)[0] || text;
+  const locParts = [location, ...String(location || '').split(',')]
+    .map((part) => cleanSpaces(part))
+    .filter((part) => part.length >= 3)
+    .sort((a, b) => b.length - a.length);
+  for (const part of locParts) {
+    const escaped = part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    text = text.replace(new RegExp(`\\b${escaped}\\b`, 'gi'), ' ');
+  }
+  text = cleanSpaces(text)
+    .replace(/^(?:the|a|an|local|specific|target|potential|downstream)\s+/i, '')
+    .replace(/["'“”‘’]/g, ' ')
+    .replace(/\s+(?:(?:based|located)\s+in|based|located|in|near|around|within|at)$/i, '');
+  text = cleanSpaces(text).replace(/\s+(?:(?:based|located)\s+in|based|located|in|near|around|within|at)$/i, '');
+  const words = text.split(' ').filter(Boolean);
+  if (words.length > 8) text = words.slice(0, 8).join(' ');
+  return text;
+}
+
+// Two clean, broad Serper queries (plain words — no site:/inurl:/quotes) such as
+// "<buyer industry> <location> contact" and "<buyer industry> <location> email".
+function buildColdFallbackQueries(coldPlan, input) {
+  const location = cleanSpaces(input && input.location);
+  const city = cleanSpaces(String(location).split(',')[0]);
+  const buyers = [];
+  for (const item of Array.isArray(coldPlan) ? coldPlan : []) {
+    const buyer = cleanBuyerIndustry(item && item.targetProfile, location);
+    if (buyer && !buyers.some((b) => b.toLowerCase() === buyer.toLowerCase())) buyers.push(buyer);
+  }
+  if (!buyers.length) return [];
+  const make = (buyer, suffix) => cleanSpaces([buyer, city, suffix].filter(Boolean).join(' '));
+  return [...new Set([make(buyers[0], 'contact'), make(buyers[1] || buyers[0], 'email')])];
+}
+
 // Cold results must be real organisations, B2B partners or decision-makers —
 // not random social media threads, directories, document sites or consumer posts.
 const COLD_THREAD_PATH = /\/(?:comments|status|groups|permalink|story|notes|search|reel|reels|videos?|watch|photo|photos|threads?|topic|topics|forum|forums|discussion|discussions|community|question|questions)\//i;
@@ -961,6 +1009,26 @@ function isSelfPromo(title = '', snippet = '') {
   return SELF_PROMO_CUE.test(text);
 }
 
+// Facebook business-page promo posts: titles that open with emojis or
+// announcement phrases are ads/announcements, not buyer posts.
+const FB_LEADING_EMOJI = /^[\s"'“”‘’|•·:–—-]*\p{Extended_Pictographic}/u;
+const FB_PROMO_TITLE = /^[\s"'“”‘’|•·:–—-]*(?:big\s+projects?|commercial\s+rooftop|we\s+work\s+with|handles?\s+commercial|proud\s+to\s+work)\b/i;
+// On Facebook, the buyer question must appear in the title or the first sentence
+// of the snippet — not buried at the end of a contractor's business-page post.
+const FB_BUYER_QUESTION = /\b(?:looking\s+for|anyone\s+recommend|recommendations?\s+for)\b/i;
+
+function firstSentence(text) {
+  const t = cleanSpaces(text);
+  if (!t) return '';
+  const m = /^(.*?[.!?])(?:\s|$)/.exec(t);
+  return m ? m[1] : t;
+}
+
+function isFacebookPromoTitle(title) {
+  const t = cleanSpaces(title);
+  return Boolean(t) && (FB_LEADING_EMOJI.test(t) || FB_PROMO_TITLE.test(t));
+}
+
 function isWarmCandidate(link, title = '', snippet = '', location = '') {
   let u;
   try {
@@ -988,7 +1056,11 @@ function isWarmCandidate(link, title = '', snippet = '', location = '') {
 
   // Must read like a real first-person buyer asking for help or recommendations.
   // Comment-section buyer questions ("how much is this", "do you ship to", …) also qualify.
-  const hasBuyerIntent = BUYER_INTENT.test(text);
+  // On Facebook, a "looking for" / "anyone recommend" / "recommendations for" question
+  // in the title or first sentence also qualifies (checked strictly below).
+  const isFacebook = host === 'facebook.com' || host.endsWith('.facebook.com');
+  const fbQuestion = isFacebook && FB_BUYER_QUESTION.test(`${title} ${firstSentence(snippet)}`);
+  const hasBuyerIntent = BUYER_INTENT.test(text) || fbQuestion;
   const hasCommentIntent = COMMENT_BUYER_INTENT.test(text);
   if (!hasBuyerIntent && !hasCommentIntent) return false;
 
@@ -1002,11 +1074,17 @@ function isWarmCandidate(link, title = '', snippet = '', location = '') {
   // Facebook: direct public post URLs ONLY (/posts/, /permalink.php, /share/p/).
   // Root, profile, page and group-feed URLs are rejected because they redirect
   // mobile users to their personal News Feed instead of the buyer's post.
-  if (host === 'facebook.com' || host.endsWith('.facebook.com')) {
+  if (isFacebook) {
     const isDirectPost = /\/posts\//i.test(path)
       || /^\/permalink\.php$/i.test(path)
       || /^\/share\/p\//i.test(path);
     if (!isDirectPost) return false;
+    // Reject business-page promo posts: titles starting with promotional emojis
+    // or announcement phrases ("Big projects…", "Commercial rooftop…", "We work with…").
+    if (isFacebookPromoTitle(title)) return false;
+    // The buyer question must appear in the title or the first sentence of the
+    // snippet — not buried at the end of a contractor's page post.
+    if (!fbQuestion) return false;
     // Group posts are assumed local (the group itself is the community).
     if (/^\/groups\/[^/]+\/posts\//i.test(path)) return true;
     return matchesLocation(u, title, snippet, locationTerms(location));
@@ -1209,6 +1287,46 @@ async function collectLiveResults(warmPlan, coldPlan, input) {
       const fromSnippet = extractContact(`${row.title || ''} ${row.snippet || ''}`);
       entry.contact = { email: fromSnippet.email || '', phone: fromSnippet.phone || '', url: '' };
       results.push(entry);
+    }
+  }
+
+  // Guarantee cold leads never come back empty: if the planned cold queries
+  // returned fewer than MIN_COLD_RESULTS live results, run 2 clean, broad Serper
+  // queries against the downstream buyer industries (no restrictive operators)
+  // and top up to MAX_COLD_RESULTS real B2B prospects. These flow through the
+  // same contact scraping (enrichColdContacts) as the planned cold results.
+  let coldCount = results.filter((r) => r.kind === 'cold').length;
+  if (coldCount < MIN_COLD_RESULTS) {
+    const fallbackQueries = buildColdFallbackQueries(coldPlan, input);
+    const coldFallbackOutcomes = await Promise.allSettled(
+      fallbackQueries.map((q) => serperSearch(q)),
+    );
+    for (const outcome of coldFallbackOutcomes) {
+      if (coldCount >= MAX_COLD_RESULTS) break;
+      if (outcome.status !== 'fulfilled') continue;
+      const rows = Array.isArray(outcome.value) ? outcome.value : [];
+      const usable = rows
+        .map((row) => ({ row, url: normaliseLink(row && row.link) }))
+        .filter(({ row, url }) => url
+          && isColdCandidate(url, row.title || '', row.snippet || '', input.businessName || ''))
+        .slice(0, COLD_FALLBACK_PER_QUERY);
+      for (const { row, url } of usable) {
+        if (coldCount >= MAX_COLD_RESULTS) break;
+        const key = dedupeKey(url);
+        if (seen.has(key)) continue;
+        seen.add(key);
+        const id = `cold-${counters.cold}`;
+        counters.cold += 1;
+        const title = asText(row.title, 180) || url;
+        const snippet = asText(row.snippet, 320);
+        const entry = { id, kind: 'cold', title, url, snippet };
+        const date = asText(row.date, 60);
+        if (date) entry.date = date;
+        const fromSnippet = extractContact(`${row.title || ''} ${row.snippet || ''}`);
+        entry.contact = { email: fromSnippet.email || '', phone: fromSnippet.phone || '', url: '' };
+        results.push(entry);
+        coldCount += 1;
+      }
     }
   }
 
@@ -1495,6 +1613,8 @@ module.exports = {
   WARM_PLATFORMS,
   platformFromUrl,
   buildColdQuery,
+  cleanBuyerIndustry,
+  buildColdFallbackQueries,
   isWarmCandidate,
   isColdCandidate,
   isOwnBusiness,
