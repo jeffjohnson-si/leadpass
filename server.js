@@ -326,44 +326,106 @@ function upstreamMessage(result) {
   return msg ? String(msg).slice(0, 300) : `status ${result.status}`;
 }
 
+// OpenRouter free models to cycle through when the active model is rate-limited
+// (HTTP 429) or unavailable (HTTP 503). The configured MODEL is always tried
+// first; these are tried in order (distinct), up to MAX_MODEL_RETRIES retries.
+const FALLBACK_MODELS = [
+  'nvidia/nemotron-3.5-lightning:free',
+  'meta-llama/llama-3.3-70b-instruct:free',
+  'qwen/qwen3-32b:free',
+  'google/gemma-3-27b-it:free',
+  'openrouter/free',
+];
+const MAX_MODEL_RETRIES = 4;
+
+// Ordered, distinct candidate list: configured model first, then fallbacks.
+function candidateModels(primary) {
+  const out = [];
+  const seen = new Set();
+  for (const m of [primary, ...FALLBACK_MODELS]) {
+    const name = String(m || '').trim();
+    if (!name || seen.has(name)) continue;
+    seen.add(name);
+    out.push(name);
+  }
+  return out;
+}
+
 async function callChatModel({ system, user, maxTokens = 4000, temperature = 0.7 }) {
   const { apiKey, model, reasoningMaxTokens } = getConfig();
   if (!apiKey) {
     throw new HttpError(500, 'API_KEY is not set on the server. Add it to leadpass/.env (or your environment) and restart the server.');
   }
 
-  const basePayload = {
-    model,
-    messages: [
-      { role: 'system', content: system },
-      { role: 'user', content: user },
-    ],
-    temperature,
-    max_tokens: maxTokens,
-    response_format: { type: 'json_object' },
-    stream: false,
-  };
+  const messages = [
+    { role: 'system', content: system },
+    { role: 'user', content: user },
+  ];
+  const models = candidateModels(model);
+  let result = null;
 
-  // Reasoning models (e.g. Nemotron) can spend the whole max_tokens budget on
-  // hidden reasoning and return empty content. REASONING_MAX_TOKENS caps that.
-  if (reasoningMaxTokens > 0) {
-    basePayload.reasoning = { max_tokens: reasoningMaxTokens };
+  // Try the configured model first, then cycle through distinct fallback models
+  // on 429 / 503 — at most MAX_MODEL_RETRIES retries (5 attempts total).
+  const maxAttempts = Math.min(models.length, MAX_MODEL_RETRIES + 1);
+  for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+    const currentModel = models[attempt];
+    const payload = {
+      model: currentModel,
+      messages,
+      temperature,
+      max_tokens: maxTokens,
+      response_format: { type: 'json_object' },
+      stream: false,
+    };
+
+    // Reasoning models (e.g. Nemotron) can spend the whole max_tokens budget on
+    // hidden reasoning and return empty content. REASONING_MAX_TOKENS caps that.
+    if (reasoningMaxTokens > 0) {
+      payload.reasoning = { max_tokens: reasoningMaxTokens };
+    }
+
+    result = await callProvider(payload);
+
+    // Some OpenAI-compatible providers reject response_format — retry once without it.
+    if (!result.ok && result.status === 400 && /response_format|json_object|json mode/i.test(result.text || '')) {
+      const { response_format: _omit, ...withoutFormat } = payload;
+      result = await callProvider(withoutFormat);
+    }
+
+    if (result.ok) break;
+
+    // On 429 or 503, move to the next distinct model (3-second pause on 429).
+    // Also skip a fallback model that OpenRouter reports as unavailable/retired
+    // (e.g. "This model is unavailable for free") so the cycle reaches a live one.
+    const errText = result.text || '';
+    const modelUnavailable = result.status === 404
+      || /unavailable for free|not a valid model|no endpoints found|model[^.]{0,80}(?:not found|does not exist|unavailable|retired)/i.test(errText);
+    const retryable = result.status === 429 || result.status === 503 || modelUnavailable;
+    if (retryable && attempt + 1 < maxAttempts) {
+      const nextModel = models[attempt + 1];
+      if (result.status === 429) {
+        console.warn(`[leadpass] ${currentModel} rate-limited (429); retrying with ${nextModel} in 3s…`);
+        await new Promise((r) => setTimeout(r, 3000));
+      } else if (result.status === 503) {
+        console.warn(`[leadpass] ${currentModel} unavailable (503); retrying with ${nextModel}…`);
+      } else {
+        console.warn(`[leadpass] ${currentModel} unavailable (${result.status}); retrying with ${nextModel}…`);
+      }
+      continue;
+    }
+    break;
   }
 
-  let result = await callProvider(basePayload);
-
-  // Some OpenAI-compatible providers reject response_format — retry once without it.
-  if (!result.ok && result.status === 400 && /response_format|json_object|json mode/i.test(result.text || '')) {
-    const { response_format: _omit, ...withoutFormat } = basePayload;
-    result = await callProvider(withoutFormat);
-  }
-
-  if (!result.ok) {
-    if (result.status === 401 || result.status === 403) {
+  if (!result || !result.ok) {
+    const status = result ? result.status : 0;
+    if (status === 401 || status === 403) {
       throw new HttpError(502, `The AI provider rejected the API key (${result.status}). Check API_KEY in leadpass/.env.`);
     }
-    if (result.status === 429) {
-      throw new HttpError(502, 'The AI provider rate-limited the request (429). Wait a moment and try again.');
+    if (status === 429) {
+      throw new HttpError(502, `The AI provider rate-limited the request (429) on all fallback models after ${MAX_MODEL_RETRIES} retries. Wait a moment and try again.`);
+    }
+    if (status === 503) {
+      throw new HttpError(502, 'The AI provider is temporarily unavailable (503) on all fallback models. Try again shortly.');
     }
     throw new HttpError(502, `AI provider error: ${upstreamMessage(result)}`);
   }
@@ -1668,6 +1730,9 @@ if (require.main === module) {
 
 module.exports = {
   app,
+  callChatModel,
+  FALLBACK_MODELS,
+  MAX_MODEL_RETRIES,
   chatCompletionsUrl,
   parseModelJson,
   normaliseLink,
