@@ -388,16 +388,22 @@ const WARM_INTENT_PHRASES = '("anyone recommend" OR "can anyone recommend" OR "l
 // Short, natural buyer comments left under Reddit threads / YouTube videos —
 // Reddit and YouTube expose full comment threads to Google Search.
 const WARM_COMMENT_PHRASES = '("where did you get" OR "where can i get" OR "who is your supplier" OR "do you ship to" OR "how much for")';
-// One platform-targeted warm query per entry — 5 post/social queries + 2 dedicated
+// One platform-targeted warm query per entry — 6 post/social queries + 2 dedicated
 // comment-section queries per run:
-// 2 × Reddit, 2 × Quora/Houzz, 1 × X/Twitter, 1 × Reddit comments,
-// 1 × YouTube comments.
+// 2 × Reddit, 2 × Quora/Houzz, 1 × X/Twitter, 1 × Facebook direct posts,
+// 1 × Reddit comments, 1 × YouTube comments.
 const WARM_PLATFORMS = [
   { key: 'reddit', label: 'Reddit', site: 'site:reddit.com' },
   { key: 'reddit', label: 'Reddit', site: 'site:reddit.com' },
   { key: 'qa', label: 'Quora / Houzz', site: '(site:quora.com OR site:houzz.com)' },
   { key: 'qa', label: 'Quora / Houzz', site: '(site:quora.com OR site:houzz.com)' },
   { key: 'social', label: 'X / Twitter', site: '(site:x.com OR site:twitter.com)' },
+  {
+    key: 'facebook',
+    label: 'Facebook direct posts',
+    // Direct public post URLs only — never root/profile/page/group-feed links.
+    site: 'site:https://facebook.com (inurl:posts OR inurl:permalink.php OR inurl:share/p)',
+  },
   {
     key: 'comment',
     label: 'Reddit comments',
@@ -424,13 +430,13 @@ function cleanWarmKeyword(keyword) {
 }
 
 /**
- * Build the 7 platform-targeted warm search queries for a run:
- *   Reddit, Quora/Houzz, X/Twitter, plus 2 comment-section queries
- *   covering Reddit comments and YouTube comments.
+ * Build the 8 platform-targeted warm search queries for a run:
+ *   Reddit, Quora/Houzz, X/Twitter, Facebook direct posts, plus 2 comment-section
+ *   queries covering Reddit comments and YouTube comments.
  * Each combines the business keyword + city + buyer-intent phrases + the platform site: operator.
  * Comment queries are tagged sourceType: 'Comment'.
- * Facebook is excluded on purpose: group links redirect mobile users to their
- * personal news feed instead of the buyer's post.
+ * Facebook is queried for direct public post URLs (/posts/, /permalink.php, /share/p/)
+ * only — group-feed / page-root links redirect mobile users to their personal news feed.
  */
 function buildWarmQueries(warmPlan, input) {
   const keywords = (Array.isArray(warmPlan) ? warmPlan : [])
@@ -993,9 +999,18 @@ function isWarmCandidate(link, title = '', snippet = '', location = '') {
   if (host === 'x.com' || host.endsWith('.x.com') || host === 'twitter.com' || host.endsWith('.twitter.com')) {
     return /\/status\/\d+/i.test(path) && matchesLocation(u, title, snippet, locationTerms(location));
   }
-  // Facebook is intentionally NOT accepted: group links redirect mobile users to
-  // their personal news feed instead of the buyer's post.
-  if (host === 'facebook.com' || host.endsWith('.facebook.com')) return false;
+  // Facebook: direct public post URLs ONLY (/posts/, /permalink.php, /share/p/).
+  // Root, profile, page and group-feed URLs are rejected because they redirect
+  // mobile users to their personal News Feed instead of the buyer's post.
+  if (host === 'facebook.com' || host.endsWith('.facebook.com')) {
+    const isDirectPost = /\/posts\//i.test(path)
+      || /^\/permalink\.php$/i.test(path)
+      || /^\/share\/p\//i.test(path);
+    if (!isDirectPost) return false;
+    // Group posts are assumed local (the group itself is the community).
+    if (/^\/groups\/[^/]+\/posts\//i.test(path)) return true;
+    return matchesLocation(u, title, snippet, locationTerms(location));
+  }
   if (host === 'linkedin.com' || host.endsWith('.linkedin.com')) {
     // LinkedIn posts / feed updates only — NOT /pulse/ news articles or profiles.
     if (/\/pulse\//i.test(path)) return false;
@@ -1090,8 +1105,8 @@ const MAX_WARM_PER_PLATFORM = 2;
 async function collectLiveResults(warmPlan, coldPlan, input) {
   const jobs = [];
 
-  // 7 platform-targeted warm queries per run: 5 post/social queries (Reddit,
-  // Quora/Houzz, X/Twitter) + 2 dedicated comment-section queries.
+  // 8 platform-targeted warm queries per run: 6 post/social queries (Reddit,
+  // Quora/Houzz, X/Twitter, Facebook direct posts) + 2 dedicated comment-section queries.
   buildWarmQueries(warmPlan, input).forEach((built) => {
     jobs.push({ kind: 'warm', ...built });
   });
