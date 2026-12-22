@@ -119,22 +119,22 @@ Return ONLY valid JSON matching this exact structure:
   "warmLeads": [
     {
       "keyword": "exact phrase buyers post when looking for this service",
-      "platform": "best platform to monitor (e.g., Reddit, X, Facebook Groups, LinkedIn, Instagram)",
+      "platform": "best platform to monitor (e.g., Reddit, X, Quora, YouTube, LinkedIn, Instagram)",
       "intentLevel": "High",
       "replyScript": "natural, helpful 2-sentence reply that positions the business without sounding spammy"
     }
   ],
   "coldLeads": [
     {
-      "targetProfile": "specific downstream organisation or decision-maker in the target location that BUYS or uses the core offer — an organisation in a DIFFERENT industry from the user's own, never a competitor (e.g., if the user sells packaging, target skincare brands, coffee roasters, luxury gift basket companies, candle brands or e-commerce subscription brands; if the user makes steel buildings, target glamping resorts, self-storage developers or agricultural farms)",
-      "searchQuery": "Google query that finds that BUYER organisation's OWN official website or contact page so an email or phone can be extracted — search for the downstream buyer industry (NOT the user's own industry), using terms like \\"contact us\\", \\"email\\", \\"@\\", \\"phone\\", or inurl:contact (e.g., \\"skincare brands\\" \\"Honiara\\" \\"contact us\\", or \\"coffee roasters\\" \\"Honiara\\" email @). Prefer official company websites; only fall back to site:linkedin.com/company if no real website is likely",
+      "targetProfile": "specific downstream organisation or decision-maker in the target location that BUYS or uses the core offer — an organisation in a DIFFERENT industry from the user's own, never a competitor. Derive the buyer industry strictly from the user's specific industry and coreOffer (e.g., for solar installers: warehouses, manufacturing plants, cold storage facilities and large farms; for packaging: e-commerce brands; for web agencies: local clinics and firms)",
+      "searchQuery": "Google query that finds that BUYER organisation's OWN official website or contact page so an email or phone can be extracted — search for the downstream buyer industry derived from the user's industry and coreOffer (NOT the user's own industry), using terms like \\"contact us\\", \\"email\\", \\"@\\", \\"phone\\", or inurl:contact (e.g., \\"warehouses\\" \\"Honiara\\" \\"contact us\\", or \\"e-commerce brands\\" \\"Honiara\\" email @). Prefer official company websites; only fall back to site:linkedin.com/company if no real website is likely",
       "painPoint": "specific gap or problem that buyer organisation likely has right now",
       "outreachMessage": "hyper-personalized 3-sentence cold DM or email pitching the core offer to that buyer organisation or decision-maker"
     }
   ]
 }
 Provide 5 items for warmLeads and 5 items for coldLeads. For coldLeads, think about who would BUY or PARTNER with the core offer: downstream buyer organisations in OTHER industries (not competitors), B2B partners and decision-makers with a real website or contact page — not random social media posts or individual consumers.
-STRICT RULE for coldLeads: never search for the user's own industry keywords or for businesses that manufacture or sell the same product/service as the user (e.g., if the user IS a packaging manufacturer, never search for "custom packaging manufacturer"; if the user IS a steel building factory, never search for "steel building manufacturer"). Instead, identify the downstream buyer industries that purchase coreOffer (examples: for a packaging manufacturer, skincare brands, coffee roasters, luxury gift basket companies, candle brands and e-commerce subscription brands; for a steel building factory, glamping resorts, self-storage developers and agricultural farms) and generate search queries targeting those buyers' websites and contact pages — never competitors' websites.
+STRICT RULE for coldLeads: never search for the user's own industry keywords or for businesses that manufacture or sell the same product/service as the user (e.g., if the user IS a packaging manufacturer, never search for "custom packaging manufacturer"; if the user IS a solar installer, never search for "solar installer"). First strictly analyse the user's specific industry and coreOffer to pick the most logical commercial buyers — never default to unrelated cookie-cutter examples (e.g., for solar installers: warehouses, manufacturing plants, cold storage facilities and large farms; for packaging: e-commerce brands; for web agencies: local clinics and firms) — then generate search queries targeting those buyers' websites and contact pages, never competitors' websites.
 Cold searchQuery values must target actual company websites / contact pages (not only LinkedIn or Crunchbase directory pages) so real emails and phone numbers can be found. Do not include markdown formatting or extra text outside the JSON.`;
 
 function buildUserPrompt(input) {
@@ -154,7 +154,7 @@ You are given a business and a list of REAL search results found on the web. Eac
 For each WARM result (someone already posting, asking or talking about this need):
 - intentLevel: how ready this person is to buy right now — "High", "Medium" or "Low". Score "Low" for anything off-topic, not a genuine buyer, or a seller ad (Low-intent warm results are discarded before display).
 - platform: the platform the result is on (e.g. Reddit, X, Facebook, LinkedIn, Instagram, TikTok, YouTube, or the website name).
-- replyScript: a natural, helpful 2-sentence reply or DM the business could send in response to that specific post — or, when the result is a public post/video found via a comment-section query (Instagram, TikTok, YouTube, Facebook, Reddit), a reply the business can post directly under the buyer's comment. Reference a concrete detail from this result's title or snippet (quote or paraphrase it) so it is clearly written for that exact URL.
+- replyScript: a natural, helpful 2-sentence reply or DM the business could send in response to that specific post — or, when the result is a public post/video found via a comment-section query (Reddit, YouTube), a reply the business can post directly under the buyer's comment. Reference a concrete detail from this result's title or snippet (quote or paraphrase it) so it is clearly written for that exact URL.
 
 For each COLD result (an organisation, B2B partner or decision-maker to approach):
 - intentLevel: how well this prospect fits as a BUYER or partner for the core offer — "High", "Medium" or "Low". Mark any company that manufactures or sells the exact same product/service as the user's industry (a direct competitor) as "Low". Low-intent cold results are discarded before display.
@@ -390,14 +390,14 @@ const WARM_INTENT_PHRASES = '("anyone recommend" OR "can anyone recommend" OR "l
 const WARM_COMMENT_PHRASES = '("where did you get" OR "where can i get" OR "who is your supplier" OR "do you ship to" OR "how much for")';
 // One platform-targeted warm query per entry — 5 post/social queries + 2 dedicated
 // comment-section queries per run:
-// 2 × Reddit, 2 × Quora/Houzz, 1 × X/Twitter/Facebook, 1 × Reddit comments,
+// 2 × Reddit, 2 × Quora/Houzz, 1 × X/Twitter, 1 × Reddit comments,
 // 1 × YouTube comments.
 const WARM_PLATFORMS = [
   { key: 'reddit', label: 'Reddit', site: 'site:reddit.com' },
   { key: 'reddit', label: 'Reddit', site: 'site:reddit.com' },
   { key: 'qa', label: 'Quora / Houzz', site: '(site:quora.com OR site:houzz.com)' },
   { key: 'qa', label: 'Quora / Houzz', site: '(site:quora.com OR site:houzz.com)' },
-  { key: 'social', label: 'X / Facebook', site: '(site:x.com OR site:twitter.com OR site:facebook.com)' },
+  { key: 'social', label: 'X / Twitter', site: '(site:x.com OR site:twitter.com)' },
   {
     key: 'comment',
     label: 'Reddit comments',
@@ -425,10 +425,12 @@ function cleanWarmKeyword(keyword) {
 
 /**
  * Build the 7 platform-targeted warm search queries for a run:
- *   Reddit, Quora/Houzz, X/Twitter/Facebook, plus 2 comment-section queries
+ *   Reddit, Quora/Houzz, X/Twitter, plus 2 comment-section queries
  *   covering Reddit comments and YouTube comments.
  * Each combines the business keyword + city + buyer-intent phrases + the platform site: operator.
  * Comment queries are tagged sourceType: 'Comment'.
+ * Facebook is excluded on purpose: group links redirect mobile users to their
+ * personal news feed instead of the buyer's post.
  */
 function buildWarmQueries(warmPlan, input) {
   const keywords = (Array.isArray(warmPlan) ? warmPlan : [])
@@ -991,18 +993,9 @@ function isWarmCandidate(link, title = '', snippet = '', location = '') {
   if (host === 'x.com' || host.endsWith('.x.com') || host === 'twitter.com' || host.endsWith('.twitter.com')) {
     return /\/status\/\d+/i.test(path) && matchesLocation(u, title, snippet, locationTerms(location));
   }
-  if (host === 'facebook.com' || host.endsWith('.facebook.com')) {
-    // Group discussion threads only — not group landing pages, pages, videos or fb-answers.
-    // Group posts are assumed local (the group itself is the community), so the
-    // location check is not applied to them.
-    if (/\/groups\/[^/]+\/(?:posts|permalink)\//i.test(path)) return true;
-    if (/\/groups\/[^/]+\/search\//i.test(path)) return true;
-    // Individual posts / permalinks / share links — require the location to appear.
-    const isPost = /\/(?:posts|permalink|story|notes)\//i.test(path)
-      || (/^\/permalink\.php$/i.test(path) && u.searchParams.get('story_fbid'))
-      || /^\/share\/p\//i.test(path);
-    return isPost && matchesLocation(u, title, snippet, locationTerms(location));
-  }
+  // Facebook is intentionally NOT accepted: group links redirect mobile users to
+  // their personal news feed instead of the buyer's post.
+  if (host === 'facebook.com' || host.endsWith('.facebook.com')) return false;
   if (host === 'linkedin.com' || host.endsWith('.linkedin.com')) {
     // LinkedIn posts / feed updates only — NOT /pulse/ news articles or profiles.
     if (/\/pulse\//i.test(path)) return false;
@@ -1091,14 +1084,14 @@ async function serperSearch(query, tbs) {
 }
 
 // Max warm results per social platform per run — keeps the list diverse
-// (Reddit, X, LinkedIn, Facebook, Quora/Houzz together instead of one platform flooding it).
+// (Reddit, X, Quora/Houzz, Reddit/YouTube comments together instead of one platform flooding it).
 const MAX_WARM_PER_PLATFORM = 2;
 
 async function collectLiveResults(warmPlan, coldPlan, input) {
   const jobs = [];
 
   // 7 platform-targeted warm queries per run: 5 post/social queries (Reddit,
-  // Quora/Houzz, X/Facebook) + 2 dedicated comment-section queries.
+  // Quora/Houzz, X/Twitter) + 2 dedicated comment-section queries.
   buildWarmQueries(warmPlan, input).forEach((built) => {
     jobs.push({ kind: 'warm', ...built });
   });
@@ -1279,8 +1272,8 @@ function mergeScored(scored, results, input) {
         do { msg = fallbackWarm(r, v); v += 1; } while (usedWarm.has(msg.toLowerCase()) && v < 4);
       }
       usedWarm.add(msg.toLowerCase());
-      // Map the platform label accurately from the URL (Reddit, X, LinkedIn,
-      // Facebook, Quora, Houzz); fall back to the AI's label for unknown hosts.
+      // Map the platform label accurately from the URL (Reddit, X, Quora/Houzz,
+      // YouTube, …); fall back to the AI's label for unknown hosts.
       const urlPlatform = platformFromUrl(r.url);
       const platform = KNOWN_PLATFORMS.has(urlPlatform)
         ? urlPlatform
