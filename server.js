@@ -1573,20 +1573,54 @@ function mergeScored(scored, results, input) {
 // ---------------------------------------------------------------------------
 // Full pipeline
 // ---------------------------------------------------------------------------
+// Deterministic query plan used when the AI provider is unavailable (e.g. every
+// free model is rate-limited 429). Warm queries come from buildWarmQueries with
+// an empty plan (industry / coreOffer fallback); cold queries target generic
+// local businesses so a run still returns live leads for inspection/testing.
+function buildFallbackPlan(input) {
+  const location = cleanSpaces(input && input.location);
+  const city = cleanSpaces(location.split(',')[0]) || location;
+  const where = city || '';
+  const coldPlan = [
+    { targetProfile: 'Local businesses', searchQuery: cleanSpaces(`local businesses ${where} contact us`) },
+    { targetProfile: 'Companies', searchQuery: cleanSpaces(`companies ${where} email`) },
+    { targetProfile: 'Organisations', searchQuery: cleanSpaces(`organisations ${where} contact`) },
+  ].filter((item) => item.searchQuery);
+  return { warmPlan: [], coldPlan };
+}
+
 async function generateLeads(input) {
   const { serperApiKey } = getConfig();
   if (!serperApiKey) {
     throw new HttpError(500, 'SERPER_API_KEY is not set on the server. Add it to leadpass/.env and restart the server.');
   }
 
-  // 1. Ask the AI for warm keywords and cold search queries.
-  const planRaw = await callChatModel({ system: SYSTEM_PROMPT, user: buildUserPrompt(input), maxTokens: 4000 });
-  const { warmPlan, coldPlan } = normaliseQueryPlan(planRaw);
+  // 1. Ask the AI for warm keywords and cold search queries. If the AI provider
+  //    is unavailable (429 on every free model, timeout, bad JSON…), fall back to
+  //    a deterministic query plan instead of failing the whole run.
+  let warmPlan = [];
+  let coldPlan = [];
+  let aiPlanOk = false;
+  try {
+    const planRaw = await callChatModel({ system: SYSTEM_PROMPT, user: buildUserPrompt(input), maxTokens: 4000 });
+    const plan = normaliseQueryPlan(planRaw);
+    warmPlan = plan.warmPlan;
+    coldPlan = plan.coldPlan;
+    aiPlanOk = Boolean(warmPlan.length || coldPlan.length);
+  } catch (err) {
+    // Missing/invalid API key (500) is a configuration error — surface it.
+    if (err instanceof HttpError && err.status === 500) throw err;
+    console.warn(`[leadpass] AI query plan unavailable (${err && err.message}); using deterministic fallback plan.`);
+  }
   if (!warmPlan.length && !coldPlan.length) {
-    throw new HttpError(502, 'The AI returned no search queries. Try again or add more detail to the form.');
+    const fallback = buildFallbackPlan(input);
+    warmPlan = fallback.warmPlan;
+    coldPlan = fallback.coldPlan;
+  } else if (!coldPlan.length) {
+    coldPlan = buildFallbackPlan(input).coldPlan;
   }
 
-  // 2. Search the live web: top 3 warm queries + top 3 cold queries, deduplicated.
+  // 2. Search the live web: top warm queries + top cold queries, deduplicated.
   const results = await collectLiveResults(warmPlan, coldPlan, input);
   if (!results.length) {
     throw new HttpError(502, 'Serper returned no live results for these queries. Try again or make the location / niche more specific.');
@@ -1597,12 +1631,23 @@ async function generateLeads(input) {
   await enrichColdContacts(results.filter((r) => r.kind === 'cold'));
 
   // 3. Ask the AI to score each real result and write a message tailored to its URL.
-  const scoredRaw = await callChatModel({
-    system: SCORING_SYSTEM_PROMPT,
-    user: buildScoringPrompt(input, results),
-    maxTokens: 4000,
-    temperature: 0.5,
-  });
+  //    If scoring is unavailable, mergeScored falls back to Medium intent and
+  //    template messages that reference each result's title/snippet.
+  let scoredRaw = {};
+  if (aiPlanOk) {
+    try {
+      scoredRaw = await callChatModel({
+        system: SCORING_SYSTEM_PROMPT,
+        user: buildScoringPrompt(input, results),
+        maxTokens: 4000,
+        temperature: 0.5,
+      });
+    } catch (err) {
+      if (err instanceof HttpError && err.status === 500) throw err;
+      console.warn(`[leadpass] AI scoring unavailable (${err && err.message}); using deterministic fallback messages.`);
+      scoredRaw = {};
+    }
+  }
 
   // 4. Merge real results (title / url / snippet) with scores and messages.
   const merged = mergeScored(scoredRaw, results, input);
@@ -1617,12 +1662,20 @@ async function generateLeads(input) {
     const extras = await fetchFallbackColdEntries(coldPlan, input, { limit: MAX_COLD_RESULTS, excludeKeys });
     if (extras.length) {
       await enrichColdContacts(extras);
-      const extrasScored = await callChatModel({
-        system: SCORING_SYSTEM_PROMPT,
-        user: buildScoringPrompt(input, extras),
-        maxTokens: 4000,
-        temperature: 0.5,
-      });
+      let extrasScored = {};
+      if (aiPlanOk) {
+        try {
+          extrasScored = await callChatModel({
+            system: SCORING_SYSTEM_PROMPT,
+            user: buildScoringPrompt(input, extras),
+            maxTokens: 4000,
+            temperature: 0.5,
+          });
+        } catch (err) {
+          if (err instanceof HttpError && err.status === 500) throw err;
+          extrasScored = {};
+        }
+      }
       merged.coldLeads = mergeScored(extrasScored, extras, input).coldLeads;
     }
   }
@@ -1761,6 +1814,7 @@ module.exports = {
   shouldEnrich,
   collectLiveResults,
   fetchFallbackColdEntries,
+  buildFallbackPlan,
   mergeScored,
   generateLeads,
 };
