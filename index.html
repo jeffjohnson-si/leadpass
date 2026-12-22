@@ -294,6 +294,7 @@
         const contact = normaliseContact(item && (item.contact ?? item.Contact));
         if (!contact.email && item && item.email) contact.email = clean(item.email, 160);
         if (!contact.phone && item && item.phone) contact.phone = clean(item.phone, 60);
+        const rawSourceType = clean(item && (item.sourceType ?? item.SourceType), 20).toLowerCase();
         return {
           title: clean(item && (item.title ?? item.Title), 220),
           url: safeUrl(item && (item.url ?? item.link ?? item.Url)),
@@ -301,6 +302,7 @@
           date: clean(item && (item.date ?? item.Date), 60),
           dateRange: clean(item && (item.dateRange ?? item.DateRange), 10),
           platform: clean(item && (item.platform ?? item.Platform), 60),
+          sourceType: rawSourceType === 'comment' ? 'Comment' : 'Post',
           contact,
           intentLevel: normaliseIntent(item && (item.intentLevel ?? item.IntentLevel)),
           replyScript: clean(item && (item.replyScript ?? item.ReplyScript), 1400),
@@ -518,13 +520,29 @@
         return `<div class="mt-1.5 flex flex-wrap items-center gap-1.5">${items.join('')}</div>`;
       }
 
+      // Source Type badge: Comment (found via a comment-section query — check the
+      // comments on that link and reply to the buyer's comment) vs Post.
+      function sourceTypeBadge(r) {
+        const isComment = r.sourceType === 'Comment';
+        if (isComment) {
+          return `<span class="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-emerald-700 ring-1 ring-inset ring-emerald-200/80" title="Found in a comment section — open the link, check the comments and reply directly to the buyer's comment">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" class="h-3 w-3 shrink-0" aria-hidden="true">
+              <path d="M21 11.5a8.4 8.4 0 0 1-8.5 8.4 8.5 8.5 0 0 1-3.8-.9L3 20.5l1.5-5.4a8.4 8.4 0 0 1-1-4A8.5 8.5 0 0 1 12 2.6a8.5 8.5 0 0 1 9 8.9z" />
+            </svg>
+            Source: Comment
+          </span>`;
+        }
+        return `<span class="inline-flex items-center rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-semibold text-slate-600 ring-1 ring-inset ring-slate-200/80" title="Found in a public post / thread">Source: Post</span>`;
+      }
+
       function warmRowHtml(r, i) {
         const platformBadge = r.platform ? `<span class="rounded-full bg-amber-50 px-2 py-0.5 text-[11px] font-medium text-amber-700 ring-1 ring-inset ring-amber-200/70">${esc(r.platform)}</span>` : '';
+        const badges = `${platformBadge}${sourceTypeBadge(r)}`;
         const dateHtml = dateBadge(r);
         return `
           <div class="${ROW_CLASS}" style="animation-delay:${i * 35}ms">
             <div class="min-w-0 lg:col-span-4">
-              ${titleBlock(r, platformBadge)}
+              ${titleBlock(r, badges)}
               ${dateHtml ? `<div class="mt-1.5">${dateHtml}</div>` : ''}
               ${replyActionButton(r)}
               ${warmContactLine(r.contact)}
@@ -725,6 +743,9 @@
         panelEl.innerHTML = `
           <div class="hidden lg:grid lg:grid-cols-12 lg:gap-4 lg:-mx-2 lg:px-2 lg:pb-2 lg:text-[11px] lg:font-semibold lg:uppercase lg:tracking-wider lg:text-slate-500">${headHtml}</div>
           <div class="space-y-3 lg:space-y-0">${rowsHtml}</div>
+          ${isWarm && rows.some((r) => r.sourceType === 'Comment')
+            ? `<p class="mt-4 px-1 text-xs leading-relaxed text-emerald-700"><span class="font-semibold">Source: Comment</span> means the buyer asked their question in the comment section of that public post/video — open the link, check the comments and reply directly to their comment.</p>`
+            : ''}
           <p class="mt-5 px-1 text-xs leading-relaxed text-slate-500">Live results from Google (via Serper), scored and drafted by AI — open each source and double-check before you send.</p>`;
       }
 
@@ -782,7 +803,8 @@
           }
           if (requestId !== state.requestId) return;
 
-          state.warm = data.warmLeads.map(normaliseWarm).filter(hasContent);
+          // Warm leads scored Low are off-topic — never display/export them.
+          state.warm = data.warmLeads.map(normaliseWarm).filter(hasContent).filter((r) => r.intentLevel !== 'Low');
           state.cold = data.coldLeads.map(normaliseCold).filter(hasContent);
           if (!state.warm.length && !state.cold.length) {
             throw new Error('The AI returned no leads. Add a little more detail and try again.');
@@ -977,7 +999,7 @@
         if (!rows.length || !state.inputs) return;
 
         const header = isWarm
-          ? ['Prospect/Post Title', 'Source URL', 'Snippet/Context', 'Date Posted', 'Platform', 'Email', 'Phone', 'Intent Level', 'Reply Script']
+          ? ['Prospect/Post Title', 'Source URL', 'Snippet/Context', 'Date Posted', 'Platform', 'Source Type', 'Email', 'Phone', 'Intent Level', 'Reply Script']
           : ['Prospect Title', 'Source URL', 'Snippet/Context', 'Date Posted', 'Email', 'Phone', 'Contact Page', 'Intent Level', 'Outreach Message'];
 
         const body = rows.map((r) => {
@@ -986,7 +1008,7 @@
           const email = clean(raw.email ?? raw.Email, 160);
           const phone = clean(raw.phone ?? raw.Phone, 60);
           if (isWarm) {
-            return [r.title, r.url, r.snippet, freshnessText(r), r.platform, email, phone, r.intentLevel, r.replyScript];
+            return [r.title, r.url, r.snippet, freshnessText(r), r.platform, r.sourceType === 'Comment' ? 'Comment' : 'Post', email, phone, r.intentLevel, r.replyScript];
           }
           return [
             r.title,

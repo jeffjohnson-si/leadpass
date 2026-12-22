@@ -150,9 +150,9 @@ const SCORING_SYSTEM_PROMPT = `You are an expert B2B and local lead-generation s
 You are given a business and a list of REAL search results found on the web. Each result has an id, kind ("warm" or "cold"), title, url, snippet and (for cold results) any visible contact details.
 
 For each WARM result (someone already posting, asking or talking about this need):
-- intentLevel: how ready this person is to buy right now — "High", "Medium" or "Low".
-- platform: the platform the result is on (e.g. Reddit, X, Facebook, LinkedIn, Instagram, or the website name).
-- replyScript: a natural, helpful 2-sentence reply or DM the business could send in response to that specific post. Reference a concrete detail from this result's title or snippet (quote or paraphrase it) so it is clearly written for that exact URL.
+- intentLevel: how ready this person is to buy right now — "High", "Medium" or "Low". Score "Low" for anything off-topic, not a genuine buyer, or a seller ad (Low-intent warm results are discarded before display).
+- platform: the platform the result is on (e.g. Reddit, X, Facebook, LinkedIn, Instagram, TikTok, YouTube, or the website name).
+- replyScript: a natural, helpful 2-sentence reply or DM the business could send in response to that specific post — or, when the result is a public post/video found via a comment-section query (Instagram, TikTok, YouTube, Facebook, Reddit), a reply the business can post directly under the buyer's comment. Reference a concrete detail from this result's title or snippet (quote or paraphrase it) so it is clearly written for that exact URL.
 
 For each COLD result (an organisation, B2B partner or decision-maker to approach):
 - intentLevel: how well this prospect fits the offer — "High", "Medium" or "Low".
@@ -179,6 +179,7 @@ Rules:
 function buildScoringPrompt(input, results) {
   const toItem = (r) => {
     const item = { id: r.id, title: r.title, url: r.url, snippet: r.snippet };
+    if (r.sourceType === 'Comment') item.sourceType = 'Comment';
     const c = r.contact || {};
     const bits = [c.email, c.phone].filter(Boolean);
     if (bits.length) item.contact = bits.join(' | ');
@@ -377,34 +378,81 @@ async function callChatModel({ system, user, maxTokens = 4000, temperature = 0.7
 // ---------------------------------------------------------------------------
 // Live web search — Serper (Google Search API)
 // ---------------------------------------------------------------------------
-// Warm leads: buyers asking for recommendations — intent phrases + discussion channels.
-const WARM_INTENT_PHRASES = '("looking for" OR "recommend" OR "recommendations" OR "anyone know" OR "need a" OR "where can I")';
-const WARM_CHANNELS = '(site:reddit.com OR site:x.com OR site:twitter.com OR inurl:groups OR site:facebook.com/groups OR site:linkedin.com/posts)';
+// Warm leads: genuine buyers across the platforms where people actually ask for
+// supplier recommendations — Reddit and Quora/Houzz get 4 of the 5 query slots.
+const WARM_INTENT_PHRASES = '("anyone recommend" OR "can anyone recommend" OR "looking for recommendations" OR "where can I buy" OR "looking to buy" OR "looking for a supplier" OR "looking for a manufacturer" OR "looking for quotes")';
+// Buyer comments left under social posts / videos — where people ask how to buy.
+const WARM_COMMENT_PHRASES = '("where can i buy" OR "how much is this" OR "send me the link" OR "do you ship to" OR "looking for a supplier" OR "price please")';
+// One platform-targeted warm query per entry — 5 post/social queries + 2 dedicated
+// comment-section queries per run:
+// 2 × Reddit, 2 × Quora/Houzz, 1 × X/Twitter/Facebook, 2 × comment sections
+// (Reddit, Facebook, Instagram, TikTok, YouTube).
+const WARM_PLATFORMS = [
+  { key: 'reddit', label: 'Reddit', site: 'site:reddit.com' },
+  { key: 'reddit', label: 'Reddit', site: 'site:reddit.com' },
+  { key: 'qa', label: 'Quora / Houzz', site: '(site:quora.com OR site:houzz.com)' },
+  { key: 'qa', label: 'Quora / Houzz', site: '(site:quora.com OR site:houzz.com)' },
+  { key: 'social', label: 'X / Facebook', site: '(site:x.com OR site:twitter.com OR site:facebook.com)' },
+  {
+    key: 'comment',
+    label: 'Comment sections',
+    site: '(site:reddit.com OR site:facebook.com OR site:instagram.com OR site:tiktok.com OR site:youtube.com)',
+    phrases: WARM_COMMENT_PHRASES,
+    sourceType: 'Comment',
+  },
+  {
+    key: 'comment',
+    label: 'Comment sections',
+    site: '(site:facebook.com OR site:instagram.com OR site:tiktok.com OR site:youtube.com)',
+    phrases: WARM_COMMENT_PHRASES,
+    sourceType: 'Comment',
+  },
+];
 const BUSINESS_OPERATORS = '(inurl:contact OR "contact us" OR "email us" OR "phone" OR site:linkedin.com/company)';
 
 const cleanSpaces = (value) => String(value == null ? '' : value).replace(/\s+/g, ' ').trim();
 
-function buildWarmQuery(item, input) {
-  const keyword = cleanSpaces(item.keyword);
-  if (!keyword) return null;
-  if (/\bsite:/i.test(keyword)) return { query: keyword, fallbacks: [] };
+// Strip any site: operators the AI may have put inside a keyword — the platform
+// operator is added by buildWarmQueries instead.
+function cleanWarmKeyword(keyword) {
+  return cleanSpaces(String(keyword || '').replace(/\bsite:\S+/gi, ' ')).replace(/\s+/g, ' ').trim();
+}
 
-  const city = cleanSpaces((input.location || '').split(',')[0]);
-  const hasCity = city && keyword.toLowerCase().includes(city.toLowerCase());
-  const locPart = city && !hasCity ? ` "${city}"` : '';
-  const base = `${keyword}${locPart}`;
-  const hasIntent = /\b(looking for|recommend|anyone know|need a|where can i|suggestions?)\b/i.test(keyword);
+/**
+ * Build the 7 platform-targeted warm search queries for a run:
+ *   Reddit, Quora/Houzz, X/Twitter/Facebook, plus 2 comment-section queries
+ *   covering Reddit, Facebook, Instagram, TikTok and YouTube.
+ * Each combines the business keyword + city + buyer-intent phrases + the platform site: operator.
+ * Comment queries are tagged sourceType: 'Comment'.
+ */
+function buildWarmQueries(warmPlan, input) {
+  const keywords = (Array.isArray(warmPlan) ? warmPlan : [])
+    .map((item) => cleanWarmKeyword(item && item.keyword))
+    .filter(Boolean);
+  const fallbackKeyword = cleanSpaces((input && (input.industry || input.coreOffer)) || '');
+  const city = cleanSpaces(String((input && input.location) || '').split(',')[0]);
 
-  if (hasIntent) {
+  return WARM_PLATFORMS.map((platform, index) => {
+    const keyword = keywords.length ? keywords[index % keywords.length] : fallbackKeyword;
+    const hasCity = city && keyword.toLowerCase().includes(city.toLowerCase());
+    const locPart = city && !hasCity ? ` "${city}"` : '';
+    const base = `${keyword}${locPart}`.trim();
+    const cityOnly = city ? `"${city}"` : '';
+    const phrases = platform.phrases || WARM_INTENT_PHRASES;
+    // Every fallback keeps the platform site: operator so results stay on-platform.
+    const fallbacks = [
+      `${base} ${platform.site}`,
+      cityOnly && cityOnly !== base ? `${cityOnly} ${phrases} ${platform.site}` : '',
+      cityOnly && cityOnly !== base ? `${cityOnly} ${platform.site}` : '',
+    ].filter(Boolean);
     return {
-      query: `${base} ${WARM_CHANNELS}`,
-      fallbacks: [`${base} ${WARM_INTENT_PHRASES}`],
+      platformKey: platform.key,
+      platformLabel: platform.label,
+      sourceType: platform.sourceType || 'Post',
+      query: `${base} ${phrases} ${platform.site}`,
+      fallbacks,
     };
-  }
-  return {
-    query: `${base} ${WARM_INTENT_PHRASES} ${WARM_CHANNELS}`,
-    fallbacks: [`${base} ${WARM_CHANNELS}`, `${base} ${WARM_INTENT_PHRASES}`],
-  };
+  });
 }
 
 function buildColdQuery(item) {
@@ -418,8 +466,11 @@ function buildColdQuery(item) {
 }
 
 // Cold results must be real organisations, B2B partners or decision-makers —
-// not random social media threads or consumer posts.
+// not random social media threads, directories, document sites or consumer posts.
 const COLD_THREAD_PATH = /\/(?:comments|status|groups|permalink|story|notes|search|reel|reels|videos?|watch|photo|photos|threads?|topic|topics|forum|forums|discussion|discussions|community|question|questions)\//i;
+
+// Directories, review aggregators, document sites and hosted page builders — never a cold lead.
+const COLD_EXCLUDED_HOSTS = /(?:^|\.)(?:scribd\.com|travelchinaguide\.com|yellowpages\.[a-z.]+|yelp\.[a-z.]+|tripadvisor\.[a-z.]+|expedia\.[a-z.]+|booking\.com|clutch\.co|goodfirms\.co|vercel\.app)$/i;
 
 function isColdCandidate(link, title = '', snippet = '', businessName = '') {
   let u;
@@ -433,6 +484,10 @@ function isColdCandidate(link, title = '', snippet = '', businessName = '') {
 
   // Never return the user's own business as a lead.
   if (isOwnBusiness(title, snippet, businessName)) return false;
+
+  // Exclude PDFs / documents and directory or review-aggregator sites.
+  if (/\.pdf$/i.test(u.pathname) || /\.pdf$/i.test(path)) return false;
+  if (COLD_EXCLUDED_HOSTS.test(host)) return false;
 
   // Drop plain social threads / posts (the warm-lead territory).
   if (host === 'reddit.com' || host.endsWith('.reddit.com')) return false;
@@ -792,10 +847,43 @@ function dedupeKey(link) {
 }
 
 // Warm results must be an actual person or discussion asking for recommendations —
-// never a generic brand homepage, product page or directory listing.
-const INTENT_CUE = /\b(looking for|recommend|recommendations?|anyone know|need a|where can i|suggestions?|help me find|best place|who knows)\b|\?/i;
-const GENERIC_PATH = /^\/(?:about|about-us|contact|contact-us|services?|products?|shop|store|menu|pricing|home|company|team|faq|faqs|blog|news|careers?|login|signup|en|en-us|en-gb|index\.html?)\/?$/i;
-const PRODUCT_PATH = /\/(?:product|products|shop|store|cart|checkout|collections?|catalog|category|categories|menu|pricing|services?|solutions?|about|contact|team|company)(\/|$)/i;
+// never a generic brand homepage, product page, directory listing, PDF, listicle,
+// competitor review or a seller ad disguised as a question.
+// Genuine buyer intent phrasing a real buyer would post ("looking forward to" is not buyer intent).
+// Explicit buyer-seeking phrases only — no loose "need a" / bare "looking for" that matches sales ads.
+const BUYER_INTENT = /\b(?:(?:i\s+am|i(?:'|\u2019)m|we\s+are|we(?:'|\u2019)re)\s+looking(?!\s+forward\b)|anyone\s+recommend|can\s+anyone\s+recommend|looking\s+for\s+recommendations?|where\s+can\s+i\s+buy|looking\s+to\s+buy|looking\s+for\s+a\s+(?:suppliers?|manufacturers?|vendors?|providers?)|looking\s+for\s+quotes?|want\s+to\s+buy|need\s+advice|anyone\s+bought|has\s+anyone\s+used)\b/i;
+// Explicit buyer question/comment phrases left in public comment sections — required
+// before Instagram / TikTok / YouTube results are accepted, and enough on their own
+// to count as buyer intent on any warm platform.
+const COMMENT_BUYER_INTENT = /\b(?:where\s+can\s+i\s+(?:buy|get|order)|how\s+much\s+is\s+(?:this|it|that)|send\s+me\s+the\s+link|do\s+you\s+ship\s+to|looking\s+for\s+a\s+(?:suppliers?|manufacturers?|vendors?)|price\s+please)\b/i;
+// Directory / SEO / review / listicle words that mark a page as not a genuine buyer post.
+const WARM_BLOCKED_WORDS = /\b(?:reviews?|verified\s+operators?|director(?:y|ies)|contact\s+lists?|pdfs?|seo|guides?)\b/i;
+// Seller call-to-actions and factory-ad phrases — competitors masking ads as questions.
+const SELLER_CTA_CUE = new RegExp([
+  'factory[\\s-]?direct',
+  '\\bour\\s+(?:real\\s+|own\\s+)?factory\\b',
+  '\\bproduction\\s+process\\b',
+  '\\bsend\\s+us\\s+a\\s+message\\b',
+  '\\blearn\\s+more\\s+about\\s+our\\b',
+  '\\bwhy\\s+choose\\s+(?:our|us)\\b',
+  '\\bshipment\\s+update\\b',
+  '\\bcontainer\\s+loaded\\b',
+  '\\bwhatsapp\\s*:',
+  '\\bwechat\\s*:',
+  '\\bmoq\\b',
+  '\\boem\\s*/\\s*odm\\b',
+  '\\bmanufacturer\\s+in\\s+china\\b',
+  // Seller / ad phrases
+  '\\bfor\\s+sale\\b',
+  '\\bwe(?:\'|\u2019)ve\\s+got\\s+you\\s+covered\\b',
+  '\\bwe\\s+have\\s+you\\s+covered\\b',
+  '\\bavailable\\s+now\\b',
+  '\\bcall\\s+us\\b',
+  '\\bcontact\\s+us\\s+today\\b',
+  '\\bindustry\\s+update\\b',
+  '\\bgovernment\\s+funding\\b',
+  '\\bnewsletters?\\b',
+].join('|'), 'i');
 
 // Locations that mean "no specific area" — the location check is skipped for these.
 const GLOBAL_LOCATION = /\b(worldwide|global|globally|anywhere|any location|all locations|nationwide|international|remote|online|everywhere|n\/?a|none)\b/i;
@@ -874,11 +962,28 @@ function isWarmCandidate(link, title = '', snippet = '', location = '') {
   // Competitors, freelancers and agencies promoting themselves are not buyers.
   if (isSelfPromo(title, snippet)) return false;
 
-  // --- Social / discussion platforms: require a real post or thread URL ---
+  // Seller CTAs / factory ads disguised as questions are not buyers.
+  if (SELLER_CTA_CUE.test(text)) return false;
+
+  // Hashtag stuffing (#a #b) is a promotional-ad tell; genuine buyer posts don't do it.
+  const hashtags = text.match(/#\w+/g) || [];
+  if (hashtags.length >= 2) return false;
+
+  // Directories, PDFs, listicles, SEO pages, guides and reviews are not genuine buyer posts.
+  if (/\.pdf$/i.test(u.pathname) || /\.pdf$/i.test(path)) return false;
+  if (WARM_BLOCKED_WORDS.test(text)) return false;
+
+  // Must read like a real first-person buyer asking for help or recommendations.
+  // Comment-section buyer questions ("how much is this", "do you ship to", …) also qualify.
+  const hasBuyerIntent = BUYER_INTENT.test(text);
+  const hasCommentIntent = COMMENT_BUYER_INTENT.test(text);
+  if (!hasBuyerIntent && !hasCommentIntent) return false;
+
+  // --- Social / discussion platforms only: require a real post or thread URL ---
   if (host === 'reddit.com' || host.endsWith('.reddit.com')) {
     return /\/comments\//i.test(path) && matchesLocation(u, title, snippet, locationTerms(location));
   }
-  if (host === 'x.com' || host === 'twitter.com' || host.endsWith('.twitter.com')) {
+  if (host === 'x.com' || host.endsWith('.x.com') || host === 'twitter.com' || host.endsWith('.twitter.com')) {
     return /\/status\/\d+/i.test(path) && matchesLocation(u, title, snippet, locationTerms(location));
   }
   if (host === 'facebook.com' || host.endsWith('.facebook.com')) {
@@ -894,7 +999,9 @@ function isWarmCandidate(link, title = '', snippet = '', location = '') {
     return isPost && matchesLocation(u, title, snippet, locationTerms(location));
   }
   if (host === 'linkedin.com' || host.endsWith('.linkedin.com')) {
-    return /\/(?:posts|feed\/update|pulse)\//i.test(path) && matchesLocation(u, title, snippet, locationTerms(location));
+    // LinkedIn posts / feed updates only — NOT /pulse/ news articles or profiles.
+    if (/\/pulse\//i.test(path)) return false;
+    return /\/(?:posts|feed\/update)\//i.test(path) && matchesLocation(u, title, snippet, locationTerms(location));
   }
   if (host === 'quora.com' || host.endsWith('.quora.com')) {
     // Question pages: /Where-can-I-... or /topic/.../question ; not profiles or search.
@@ -904,14 +1011,29 @@ function isWarmCandidate(link, title = '', snippet = '', location = '') {
       || segments.some((s) => /-(?:i|you|we|to|for|in|a|the)-/i.test(s) && s.length > 12);
     return isQuestion && matchesLocation(u, title, snippet, locationTerms(location));
   }
+  if (host === 'houzz.com' || host.endsWith('.houzz.com')) {
+    // Discussion threads only — not pro profiles, photos or product pages.
+    const isDiscussion = /\/discussions\//i.test(path) || /^\/t\//i.test(path) || /\/topic\//i.test(path) || /\/forum\//i.test(path);
+    return isDiscussion && matchesLocation(u, title, snippet, locationTerms(location));
+  }
+  // Comment-section platforms: public post/video URLs are accepted ONLY when the
+  // snippet carries an explicit buyer question/comment phrase (checked above).
+  if (host === 'instagram.com' || host.endsWith('.instagram.com')) {
+    const isPublicPost = /^\/(?:p|reel)\/[^/]+/i.test(path);
+    return hasCommentIntent && isPublicPost && matchesLocation(u, title, snippet, locationTerms(location));
+  }
+  if (host === 'tiktok.com' || host.endsWith('.tiktok.com')) {
+    const isPublicVideo = /\/video\/\d+/i.test(path);
+    return hasCommentIntent && isPublicVideo && matchesLocation(u, title, snippet, locationTerms(location));
+  }
+  if (host === 'youtube.com' || host.endsWith('.youtube.com')) {
+    const isWatch = /^\/watch$/i.test(path) && Boolean(u.searchParams.get('v'));
+    return hasCommentIntent && isWatch && matchesLocation(u, title, snippet, locationTerms(location));
+  }
 
-  // --- Any other website: reject brand homepages, product/marketing pages ---
-  if (path === '/' || GENERIC_PATH.test(path)) return false;
-  if (PRODUCT_PATH.test(path)) return false;
-  // A deep link on an unknown site only counts as warm if it reads like a
-  // question or a thread/discussion asking for a recommendation.
-  const looksLikeThread = /\/(?:thread|threads|topic|topics|forum|forums|discussion|discussions|question|questions|t|post|posts|community)\//i.test(path);
-  return (INTENT_CUE.test(text) || looksLikeThread) && matchesLocation(u, title, snippet, locationTerms(location));
+  // Warm leads only come from the supported social platforms and public comment
+  // sections — other websites are not warm candidates.
+  return false;
 }
 
 async function serperSearch(query, tbs) {
@@ -963,12 +1085,17 @@ async function serperSearch(query, tbs) {
   }
 }
 
+// Max warm results per social platform per run — keeps the list diverse
+// (Reddit, X, LinkedIn, Facebook, Quora/Houzz together instead of one platform flooding it).
+const MAX_WARM_PER_PLATFORM = 2;
+
 async function collectLiveResults(warmPlan, coldPlan, input) {
   const jobs = [];
 
-  warmPlan.slice(0, QUERIES_PER_SIDE).forEach((item) => {
-    const built = buildWarmQuery(item, input);
-    if (built) jobs.push({ kind: 'warm', ...built });
+  // 7 platform-targeted warm queries per run: 5 post/social queries (Reddit,
+  // Quora/Houzz, X/Facebook) + 2 dedicated comment-section queries.
+  buildWarmQueries(warmPlan, input).forEach((built) => {
+    jobs.push({ kind: 'warm', ...built });
   });
   coldPlan.slice(0, QUERIES_PER_SIDE).forEach((item) => {
     const built = buildColdQuery(item);
@@ -995,7 +1122,7 @@ async function collectLiveResults(warmPlan, coldPlan, input) {
                 && !isOwnBusiness(row.title || '', row.snippet || '', input.businessName || '')
                 && isWarmCandidate(url, row.title || '', row.snippet || '', input.location || ''))
               .slice(0, RESULTS_PER_QUERY)
-              .map(({ row, url }) => ({ ...row, _url: url, _range: range }));
+              .map(({ row, url }) => ({ ...row, _url: url, _range: range, _sourceType: job.sourceType || 'Post' }));
             if (usable.length) return { kind: job.kind, rows: usable };
           }
         }
@@ -1029,6 +1156,7 @@ async function collectLiveResults(warmPlan, coldPlan, input) {
   const seen = new Set();
   const results = [];
   const counters = { warm: 0, cold: 0 };
+  const warmPlatformCounts = {};
 
   for (const batch of batches) {
     for (const row of batch.rows) {
@@ -1037,6 +1165,17 @@ async function collectLiveResults(warmPlan, coldPlan, input) {
       const key = dedupeKey(url);
       if (seen.has(key)) continue;
       seen.add(key);
+
+      // Diversity cap: at most MAX_WARM_PER_PLATFORM warm results per platform
+      // per source type (so Comment leads don't crowd out Post leads, and vice versa).
+      if (batch.kind === 'warm') {
+        const platform = platformFromUrl(url);
+        const sourceType = row._sourceType === 'Comment' ? 'Comment' : 'Post';
+        const capKey = `${platform}|${sourceType}`;
+        const count = warmPlatformCounts[capKey] || 0;
+        if (count >= MAX_WARM_PER_PLATFORM) continue;
+        warmPlatformCounts[capKey] = count + 1;
+      }
 
       const id = `${batch.kind}-${counters[batch.kind]}`;
       counters[batch.kind] += 1;
@@ -1049,6 +1188,9 @@ async function collectLiveResults(warmPlan, coldPlan, input) {
       const date = asText(row.date, 60);
       if (date) entry.date = date;
       if (batch.kind === 'warm' && row._range) entry.dateRange = row._range;
+      // Source Type: 'Comment' when found via a dedicated comment-section query,
+      // otherwise 'Post' — drives the Source Type badge in the UI and CSV.
+      if (batch.kind === 'warm') entry.sourceType = row._sourceType === 'Comment' ? 'Comment' : 'Post';
       // Capture any email / phone number visible in the post text for both
       // warm and cold leads (warm posts sometimes include "call me on ...").
       const fromSnippet = extractContact(`${row.title || ''} ${row.snippet || ''}`);
@@ -1063,17 +1205,21 @@ async function collectLiveResults(warmPlan, coldPlan, input) {
 // ---------------------------------------------------------------------------
 // Merge the AI's scores + messages with the real Serper results
 // ---------------------------------------------------------------------------
+// Canonical platform labels derived from the post URL (accurate for display).
+const KNOWN_PLATFORMS = new Set(['Reddit', 'X', 'LinkedIn', 'Facebook', 'Quora', 'Houzz', 'Instagram', 'TikTok', 'YouTube']);
+
 function platformFromUrl(link) {
   try {
     const host = new URL(link).hostname.toLowerCase().replace(/^www\./, '').replace(/^m\./, '');
-    if (host.endsWith('reddit.com')) return 'Reddit';
-    if (host === 'x.com' || host.endsWith('twitter.com')) return 'X';
-    if (host.endsWith('facebook.com')) return 'Facebook';
-    if (host.endsWith('linkedin.com')) return 'LinkedIn';
-    if (host.endsWith('instagram.com')) return 'Instagram';
-    if (host.endsWith('tiktok.com')) return 'TikTok';
-    if (host.endsWith('youtube.com') || host === 'youtu.be') return 'YouTube';
-    if (host.endsWith('quora.com')) return 'Quora';
+    if (host === 'reddit.com' || host.endsWith('.reddit.com')) return 'Reddit';
+    if (host === 'x.com' || host.endsWith('.x.com') || host === 'twitter.com' || host.endsWith('.twitter.com')) return 'X';
+    if (host === 'facebook.com' || host.endsWith('.facebook.com')) return 'Facebook';
+    if (host === 'linkedin.com' || host.endsWith('.linkedin.com')) return 'LinkedIn';
+    if (host === 'quora.com' || host.endsWith('.quora.com')) return 'Quora';
+    if (host === 'houzz.com' || host.endsWith('.houzz.com')) return 'Houzz';
+    if (host === 'instagram.com' || host.endsWith('.instagram.com')) return 'Instagram';
+    if (host === 'tiktok.com' || host.endsWith('.tiktok.com')) return 'TikTok';
+    if (host === 'youtube.com' || host.endsWith('.youtube.com') || host === 'youtu.be') return 'YouTube';
     return host;
   } catch {
     return 'Web';
@@ -1128,13 +1274,20 @@ function mergeScored(scored, results, input) {
         do { msg = fallbackWarm(r, v); v += 1; } while (usedWarm.has(msg.toLowerCase()) && v < 4);
       }
       usedWarm.add(msg.toLowerCase());
+      // Map the platform label accurately from the URL (Reddit, X, LinkedIn,
+      // Facebook, Quora, Houzz); fall back to the AI's label for unknown hosts.
+      const urlPlatform = platformFromUrl(r.url);
+      const platform = KNOWN_PLATFORMS.has(urlPlatform)
+        ? urlPlatform
+        : (asText(s.platform, 60) || urlPlatform);
       return {
         title: r.title,
         url: r.url,
         snippet: r.snippet,
         date: r.date || '',
         dateRange: r.dateRange || '',
-        platform: asText(s.platform, 60) || platformFromUrl(r.url),
+        platform,
+        sourceType: r.sourceType === 'Comment' ? 'Comment' : 'Post',
         contact: {
           email: (r.contact && r.contact.email) || '',
           phone: (r.contact && r.contact.phone) || '',
@@ -1143,7 +1296,10 @@ function mergeScored(scored, results, input) {
         intentLevel: normaliseIntent(s.intentLevel),
         replyScript: msg,
       };
-    });
+    })
+    // Keep only High and Medium intent matches — Low-intent warm leads are
+    // off-topic (phones, gold sellers, news, etc.) and must never reach the UI or CSV.
+    .filter((lead) => lead.intentLevel !== 'Low');
 
   const coldLeads = results
     .filter((r) => r.kind === 'cold')
@@ -1319,7 +1475,9 @@ module.exports = {
   normaliseLink,
   dedupeKey,
   normaliseDateRange,
-  buildWarmQuery,
+  buildWarmQueries,
+  WARM_PLATFORMS,
+  platformFromUrl,
   buildColdQuery,
   isWarmCandidate,
   isColdCandidate,
