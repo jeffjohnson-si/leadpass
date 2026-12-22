@@ -486,6 +486,22 @@ const MIN_COLD_RESULTS = 3;
 const MAX_COLD_RESULTS = 6;
 const COLD_FALLBACK_PER_QUERY = 5;
 
+// Split a free-text location into clean individual regions by splitting on
+// commas, slashes, ampersands and the word "and":
+//   "USA, UK, and Europe" -> ['USA', 'UK', 'Europe']
+//   "USA/UK & Europe"     -> ['USA', 'UK', 'Europe']
+function locationRegions(location) {
+  const raw = cleanSpaces(location);
+  if (!raw) return [];
+  return raw
+    .split(/\s*[,/&]\s*|\s+\band\b\s+/i)
+    .map((part) => cleanSpaces(part)
+      .replace(/^(?:and|&)\s+/i, '')
+      .replace(/^(?:and|&)$/i, '')
+      .replace(/^[,/&\s]+|[,/&\s]+$/g, ''))
+    .filter(Boolean);
+}
+
 // Turn a cold targetProfile like "Skincare brands in Sydney (e-commerce)" into a
 // clean buyer-industry phrase ("Skincare brands") for broad fallback queries.
 function cleanBuyerIndustry(value, location = '') {
@@ -493,37 +509,44 @@ function cleanBuyerIndustry(value, location = '') {
   if (!text) return '';
   text = text.replace(/\([^)]*\)/g, ' ');
   text = text.split(/\s[—–-]\s|;|,|\b(?:that|who|which|with|looking|needing|seeking)\b/i)[0] || text;
-  const locParts = [location, ...String(location || '').split(',')]
-    .map((part) => cleanSpaces(part))
-    .filter((part) => part.length >= 3)
+  const locParts = locationRegions(location)
+    .filter((part) => part.length >= 2)
     .sort((a, b) => b.length - a.length);
   for (const part of locParts) {
     const escaped = part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     text = text.replace(new RegExp(`\\b${escaped}\\b`, 'gi'), ' ');
   }
+  const trailingPrep = /\s+(?:(?:based|located)\s+in|based|located|in|near|around|within|at)(?:\s+the)?$/i;
   text = cleanSpaces(text)
     .replace(/^(?:the|a|an|local|specific|target|potential|downstream)\s+/i, '')
     .replace(/["'“”‘’]/g, ' ')
-    .replace(/\s+(?:(?:based|located)\s+in|based|located|in|near|around|within|at)$/i, '');
-  text = cleanSpaces(text).replace(/\s+(?:(?:based|located)\s+in|based|located|in|near|around|within|at)$/i, '');
+    .replace(trailingPrep, '');
+  text = cleanSpaces(text).replace(trailingPrep, '');
   const words = text.split(' ').filter(Boolean);
   if (words.length > 8) text = words.slice(0, 8).join(' ');
   return text;
 }
 
-// Two clean, broad Serper queries (plain words — no site:/inurl:/quotes) such as
-// "<buyer industry> <location> contact" and "<buyer industry> <location> email".
+// Two clean, broad Serper queries (plain words — no site:/inurl:/quotes) using
+// individual regions: "<buyer industry 1> <region 1> contact" and
+// "<buyer industry 2> <region 2> email". Never joins a multi-country location
+// ("USA, UK, and Europe") into one query.
 function buildColdFallbackQueries(coldPlan, input) {
   const location = cleanSpaces(input && input.location);
-  const city = cleanSpaces(String(location).split(',')[0]);
+  const regions = locationRegions(location);
   const buyers = [];
   for (const item of Array.isArray(coldPlan) ? coldPlan : []) {
     const buyer = cleanBuyerIndustry(item && item.targetProfile, location);
     if (buyer && !buyers.some((b) => b.toLowerCase() === buyer.toLowerCase())) buyers.push(buyer);
   }
   if (!buyers.length) return [];
-  const make = (buyer, suffix) => cleanSpaces([buyer, city, suffix].filter(Boolean).join(' '));
-  return [...new Set([make(buyers[0], 'contact'), make(buyers[1] || buyers[0], 'email')])];
+  const make = (buyer, region, suffix) => cleanSpaces([buyer, region, suffix].filter(Boolean).join(' '));
+  const region1 = regions[0] || '';
+  const region2 = regions[1] || region1;
+  return [...new Set([
+    make(buyers[0], region1, 'contact'),
+    make(buyers[1] || buyers[0], region2, 'email'),
+  ])];
 }
 
 // Cold results must be real organisations, B2B partners or decision-makers —
@@ -1180,6 +1203,46 @@ async function serperSearch(query, tbs) {
 // (Reddit, X, Quora/Houzz, Reddit/YouTube comments together instead of one platform flooding it).
 const MAX_WARM_PER_PLATFORM = 2;
 
+// Run the 2 clean, broad downstream-buyer fallback queries (individual-region
+// based, no restrictive operators) and return filtered cold-lead entries.
+// Used both to top up thin cold searches and, after scoring, when every planned
+// cold result was discarded (e.g. competitors scored Low) so cold leads never return 0.
+async function fetchFallbackColdEntries(coldPlan, input, { limit = MAX_COLD_RESULTS, excludeKeys = new Set() } = {}) {
+  if (limit <= 0) return [];
+  const queries = buildColdFallbackQueries(coldPlan, input);
+  if (!queries.length) return [];
+
+  const outcomes = await Promise.allSettled(queries.map((q) => serperSearch(q)));
+  const entries = [];
+  const seen = new Set(excludeKeys);
+
+  for (const outcome of outcomes) {
+    if (entries.length >= limit) break;
+    if (outcome.status !== 'fulfilled') continue;
+    const rows = Array.isArray(outcome.value) ? outcome.value : [];
+    const usable = rows
+      .map((row) => ({ row, url: normaliseLink(row && row.link) }))
+      .filter(({ row, url }) => url
+        && isColdCandidate(url, row.title || '', row.snippet || '', (input && input.businessName) || ''))
+      .slice(0, COLD_FALLBACK_PER_QUERY);
+    for (const { row, url } of usable) {
+      if (entries.length >= limit) break;
+      const key = dedupeKey(url);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const title = asText(row.title, 180) || url;
+      const snippet = asText(row.snippet, 320);
+      const entry = { id: `cold-fb-${entries.length}`, kind: 'cold', title, url, snippet, fromFallback: true };
+      const date = asText(row.date, 60);
+      if (date) entry.date = date;
+      const fromSnippet = extractContact(`${row.title || ''} ${row.snippet || ''}`);
+      entry.contact = { email: fromSnippet.email || '', phone: fromSnippet.phone || '', url: '' };
+      entries.push(entry);
+    }
+  }
+  return entries;
+}
+
 async function collectLiveResults(warmPlan, coldPlan, input) {
   const jobs = [];
 
@@ -1292,41 +1355,20 @@ async function collectLiveResults(warmPlan, coldPlan, input) {
 
   // Guarantee cold leads never come back empty: if the planned cold queries
   // returned fewer than MIN_COLD_RESULTS live results, run 2 clean, broad Serper
-  // queries against the downstream buyer industries (no restrictive operators)
-  // and top up to MAX_COLD_RESULTS real B2B prospects. These flow through the
-  // same contact scraping (enrichColdContacts) as the planned cold results.
-  let coldCount = results.filter((r) => r.kind === 'cold').length;
+  // queries against the downstream buyer industries using individual regions
+  // (no restrictive operators) and top up to MAX_COLD_RESULTS real B2B prospects.
+  // These flow through the same contact scraping (enrichColdContacts) as the
+  // planned cold results.
+  const coldCount = results.filter((r) => r.kind === 'cold').length;
   if (coldCount < MIN_COLD_RESULTS) {
-    const fallbackQueries = buildColdFallbackQueries(coldPlan, input);
-    const coldFallbackOutcomes = await Promise.allSettled(
-      fallbackQueries.map((q) => serperSearch(q)),
-    );
-    for (const outcome of coldFallbackOutcomes) {
-      if (coldCount >= MAX_COLD_RESULTS) break;
-      if (outcome.status !== 'fulfilled') continue;
-      const rows = Array.isArray(outcome.value) ? outcome.value : [];
-      const usable = rows
-        .map((row) => ({ row, url: normaliseLink(row && row.link) }))
-        .filter(({ row, url }) => url
-          && isColdCandidate(url, row.title || '', row.snippet || '', input.businessName || ''))
-        .slice(0, COLD_FALLBACK_PER_QUERY);
-      for (const { row, url } of usable) {
-        if (coldCount >= MAX_COLD_RESULTS) break;
-        const key = dedupeKey(url);
-        if (seen.has(key)) continue;
-        seen.add(key);
-        const id = `cold-${counters.cold}`;
-        counters.cold += 1;
-        const title = asText(row.title, 180) || url;
-        const snippet = asText(row.snippet, 320);
-        const entry = { id, kind: 'cold', title, url, snippet };
-        const date = asText(row.date, 60);
-        if (date) entry.date = date;
-        const fromSnippet = extractContact(`${row.title || ''} ${row.snippet || ''}`);
-        entry.contact = { email: fromSnippet.email || '', phone: fromSnippet.phone || '', url: '' };
-        results.push(entry);
-        coldCount += 1;
-      }
+    const excludeKeys = new Set(results.filter((r) => r.kind === 'cold').map((r) => dedupeKey(r.url)));
+    const extras = await fetchFallbackColdEntries(coldPlan, input, {
+      limit: MAX_COLD_RESULTS - coldCount,
+      excludeKeys,
+    });
+    for (const entry of extras) {
+      seen.add(dedupeKey(entry.url));
+      results.push(entry);
     }
   }
 
@@ -1501,7 +1543,29 @@ async function generateLeads(input) {
   });
 
   // 4. Merge real results (title / url / snippet) with scores and messages.
-  return mergeScored(scoredRaw, results, input);
+  const merged = mergeScored(scoredRaw, results, input);
+
+  // 4b. Guarantee cold leads never return 0: if every planned cold result was
+  // discarded (e.g. the plan searched the user's own industry and the AI scored
+  // those competitors Low), run the 2 clean downstream-buyer fallback queries
+  // (using individual regions), scrape their contacts, score them and use them.
+  const coldFallbackUsed = results.some((r) => r.kind === 'cold' && r.fromFallback);
+  if (!merged.coldLeads.length && !coldFallbackUsed) {
+    const excludeKeys = new Set(results.map((r) => dedupeKey(r.url)));
+    const extras = await fetchFallbackColdEntries(coldPlan, input, { limit: MAX_COLD_RESULTS, excludeKeys });
+    if (extras.length) {
+      await enrichColdContacts(extras);
+      const extrasScored = await callChatModel({
+        system: SCORING_SYSTEM_PROMPT,
+        user: buildScoringPrompt(input, extras),
+        maxTokens: 4000,
+        temperature: 0.5,
+      });
+      merged.coldLeads = mergeScored(extrasScored, extras, input).coldLeads;
+    }
+  }
+
+  return merged;
 }
 
 // ---------------------------------------------------------------------------
@@ -1613,6 +1677,7 @@ module.exports = {
   WARM_PLATFORMS,
   platformFromUrl,
   buildColdQuery,
+  locationRegions,
   cleanBuyerIndustry,
   buildColdFallbackQueries,
   isWarmCandidate,
@@ -1630,6 +1695,7 @@ module.exports = {
   enrichColdContacts,
   shouldEnrich,
   collectLiveResults,
+  fetchFallbackColdEntries,
   mergeScored,
   generateLeads,
 };
