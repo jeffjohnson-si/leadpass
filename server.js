@@ -152,7 +152,7 @@ const SCORING_SYSTEM_PROMPT = `You are an expert B2B and local lead-generation s
 You are given a business and a list of REAL search results found on the web. Each result has an id, kind ("warm" or "cold"), title, url, snippet and (for cold results) any visible contact details.
 
 For each WARM result (someone already posting, asking or talking about this need):
-- intentLevel: how ready this person is to buy right now — "High", "Medium" or "Low". Score "High" ONLY for genuine buyers actively seeking/asking to buy; score "Medium" or "Low" for anything else (off-topic, vague interest, seller ads). Only "High"-intent warm results are displayed — Medium and Low are discarded.
+- intentLevel: how ready this person is to buy right now — "High", "Medium" or "Low". Mark any genuine first-person buyer asking for a manufacturer, supplier, quote, or recommendation as "High" or "Medium"; score "Low" only for off-topic threads, vague non-buyers or seller ads (Low-intent warm results are discarded).
 - platform: the platform the result is on (e.g. Reddit, X, Facebook, LinkedIn, Instagram, TikTok, YouTube, or the website name).
 - replyScript: a natural, helpful 2-sentence reply or DM the business could send in response to that specific post — or, when the result is a public post/video found via a comment-section query (Reddit, YouTube), a reply the business can post directly under the buyer's comment. Reference a concrete detail from this result's title or snippet (quote or paraphrase it) so it is clearly written for that exact URL.
 
@@ -491,24 +491,89 @@ function cleanWarmKeyword(keyword) {
   return cleanSpaces(String(keyword || '').replace(/\bsite:\S+/gi, ' ')).replace(/\s+/g, ' ').trim();
 }
 
+// Broader buyer-category synonyms so warm queries also search category-level
+// asks ("clothing manufacturer", "apparel supplier", "private label manufacturer")
+// alongside specific product keywords ("yoga leggings").
+const CATEGORY_BUYER_SYNONYMS = [
+  {
+    match: /\b(?:yoga|leggings?|activewear|apparel|clothing|garments?|fashion|textiles?|streetwear)\b/i,
+    terms: ['clothing manufacturer', 'apparel supplier', 'private label manufacturer'],
+  },
+  {
+    match: /\b(?:packaging|packing|boxes?|cartons?|labels?|stickers?)\b/i,
+    terms: ['packaging supplier', 'packaging manufacturer', 'private label packaging'],
+  },
+  {
+    match: /\b(?:solar|photovoltaic|pv)\b/i,
+    terms: ['solar installer', 'commercial solar supplier'],
+  },
+];
+
+// Build the keyword list for warm queries: specific product keywords from the AI
+// plan interleaved with broader buyer-category terms derived from the industry /
+// core offer, so the 6 platform queries cover both.
+function warmQueryTerms(warmPlan, input) {
+  const specific = (Array.isArray(warmPlan) ? warmPlan : [])
+    .map((item) => cleanWarmKeyword(item && item.keyword))
+    .filter(Boolean);
+  const base = cleanSpaces((input && (input.industry || input.coreOffer)) || '');
+  const seeds = specific.length ? specific.slice() : (base ? [base] : []);
+  const broad = [];
+  const seenBroad = new Set();
+  const addBroad = (t) => {
+    const v = cleanSpaces(t);
+    if (v && !seenBroad.has(v.toLowerCase())) {
+      seenBroad.add(v.toLowerCase());
+      broad.push(v);
+    }
+  };
+  const haystack = `${base} ${seeds.join(' ')}`;
+  for (const { match, terms } of CATEGORY_BUYER_SYNONYMS) {
+    if (match.test(haystack)) terms.forEach(addBroad);
+  }
+  // Generic broad buyer terms derived from the user's own industry phrase.
+  const core = cleanSpaces((input && input.industry) || '') || base;
+  if (core) {
+    addBroad(`${core} manufacturer`);
+    addBroad(`${core} supplier`);
+    addBroad(`private label ${core} manufacturer`);
+  }
+  // Interleave specific product keywords with broader category terms.
+  const out = [];
+  const seen = new Set();
+  const add = (t) => {
+    const v = cleanSpaces(t);
+    if (v && !seen.has(v.toLowerCase())) {
+      seen.add(v.toLowerCase());
+      out.push(v);
+    }
+  };
+  const max = Math.max(seeds.length, broad.length);
+  for (let i = 0; i < max; i += 1) {
+    if (seeds[i]) add(seeds[i]);
+    if (broad[i]) add(broad[i]);
+  }
+  return out;
+}
+
 /**
  * Build the 8 platform-targeted warm search queries for a run:
  *   Reddit, Quora/Houzz, X/Twitter, Facebook direct posts, plus 2 comment-section
  *   queries covering Reddit comments and YouTube comments.
+ * The 6 post/social queries mix specific product keywords with broader buyer-category
+ * terms ("clothing manufacturer", "apparel supplier", "private label manufacturer", …).
  * Each combines the business keyword + city + buyer-intent phrases + the platform site: operator.
  * Comment queries are tagged sourceType: 'Comment'.
  * Facebook is queried for direct public post URLs (/posts/, /permalink.php, /share/p/)
  * only — group-feed / page-root links redirect mobile users to their personal news feed.
  */
 function buildWarmQueries(warmPlan, input) {
-  const keywords = (Array.isArray(warmPlan) ? warmPlan : [])
-    .map((item) => cleanWarmKeyword(item && item.keyword))
-    .filter(Boolean);
+  const terms = warmQueryTerms(warmPlan, input);
   const fallbackKeyword = cleanSpaces((input && (input.industry || input.coreOffer)) || '');
   const city = cleanSpaces(String((input && input.location) || '').split(',')[0]);
 
   return WARM_PLATFORMS.map((platform, index) => {
-    const keyword = keywords.length ? keywords[index % keywords.length] : fallbackKeyword;
+    const keyword = terms.length ? terms[index % terms.length] : fallbackKeyword;
     const hasCity = city && keyword.toLowerCase().includes(city.toLowerCase());
     const locPart = city && !hasCity ? ` "${city}"` : '';
     const base = `${keyword}${locPart}`.trim();
@@ -1267,9 +1332,14 @@ async function serperSearch(query, tbs) {
   }
 }
 
-// Max warm results per social platform per run — keeps the list diverse
-// (Reddit, X, Quora/Houzz, Reddit/YouTube comments together instead of one platform flooding it).
+// Max warm results per platform per run. Reddit and Quora hold the highest
+// concentration of real buyers, so they get a higher cap (5); other platforms stay at 2.
 const MAX_WARM_PER_PLATFORM = 2;
+const MAX_WARM_PER_QA_PLATFORM = 5;
+const HIGH_SIGNAL_WARM_PLATFORMS = new Set(['Reddit', 'Quora']);
+function warmPlatformCap(platform) {
+  return HIGH_SIGNAL_WARM_PLATFORMS.has(platform) ? MAX_WARM_PER_QA_PLATFORM : MAX_WARM_PER_PLATFORM;
+}
 
 // Run the 2 clean, broad downstream-buyer fallback queries (individual-region
 // based, no restrictive operators) and return filtered cold-lead entries.
@@ -1311,8 +1381,13 @@ async function fetchFallbackColdEntries(coldPlan, input, { limit = MAX_COLD_RESU
   return entries;
 }
 
-async function collectLiveResults(warmPlan, coldPlan, input) {
+async function collectLiveResults(warmPlan, coldPlan, input, options = {}) {
   const jobs = [];
+  const initialExclude = options && options.excludeKeys;
+  const excludeSet = initialExclude instanceof Set
+    ? initialExclude
+    : new Set(Array.isArray(initialExclude) ? initialExclude : []);
+  const resultsPerQuery = Number(options && options.resultsPerQuery) || RESULTS_PER_QUERY;
 
   // 8 platform-targeted warm queries per run: 6 post/social queries (Reddit,
   // Quora/Houzz, X/Twitter, Facebook direct posts) + 2 dedicated comment-section queries.
@@ -1341,9 +1416,10 @@ async function collectLiveResults(warmPlan, coldPlan, input) {
             const usable = rows
               .map((row) => ({ row, url: normaliseLink(row && row.link) }))
               .filter(({ row, url }) => url
+                && !excludeSet.has(dedupeKey(url))
                 && !isOwnBusiness(row.title || '', row.snippet || '', input.businessName || '')
                 && isWarmCandidate(url, row.title || '', row.snippet || '', input.location || ''))
-              .slice(0, RESULTS_PER_QUERY)
+              .slice(0, resultsPerQuery)
               .map(({ row, url }) => ({ ...row, _url: url, _range: range, _sourceType: job.sourceType || 'Post' }));
             if (usable.length) return { kind: job.kind, rows: usable };
           }
@@ -1375,7 +1451,7 @@ async function collectLiveResults(warmPlan, coldPlan, input) {
   }
   if (!batches.length && firstError) throw firstError;
 
-  const seen = new Set();
+  const seen = new Set(excludeSet);
   const results = [];
   const counters = { warm: 0, cold: 0 };
   const warmPlatformCounts = {};
@@ -1388,15 +1464,13 @@ async function collectLiveResults(warmPlan, coldPlan, input) {
       if (seen.has(key)) continue;
       seen.add(key);
 
-      // Diversity cap: at most MAX_WARM_PER_PLATFORM warm results per platform
-      // per source type (so Comment leads don't crowd out Post leads, and vice versa).
+      // Diversity cap: Reddit and Quora up to 5 results each (highest concentration
+      // of genuine buyers); X, Facebook, YouTube, Houzz, LinkedIn capped at 2.
       if (batch.kind === 'warm') {
         const platform = platformFromUrl(url);
-        const sourceType = row._sourceType === 'Comment' ? 'Comment' : 'Post';
-        const capKey = `${platform}|${sourceType}`;
-        const count = warmPlatformCounts[capKey] || 0;
-        if (count >= MAX_WARM_PER_PLATFORM) continue;
-        warmPlatformCounts[capKey] = count + 1;
+        const count = warmPlatformCounts[platform] || 0;
+        if (count >= warmPlatformCap(platform)) continue;
+        warmPlatformCounts[platform] = count + 1;
       }
 
       const id = `${batch.kind}-${counters[batch.kind]}`;
@@ -1538,9 +1612,8 @@ function mergeScored(scored, results, input) {
         replyScript: msg,
       };
     })
-    // Keep ONLY High-intent warm leads — Medium and Low warm leads are hidden
-    // so only undeniable buyers appear in the UI and CSV.
-    .filter((lead) => lead.intentLevel === 'High');
+    // Keep High and Medium intent genuine buyers; reject only Low-intent off-topic threads.
+    .filter((lead) => lead.intentLevel !== 'Low');
 
   const coldLeads = results
     .filter((r) => r.kind === 'cold')
@@ -1594,6 +1667,14 @@ function buildFallbackPlan(input) {
   ].filter((item) => item.searchQuery);
   return { warmPlan: [], coldPlan };
 }
+
+// Warm auto-widen: if fewer than 5 warm leads survive the requested window
+// (typically qdr:m Past month), run a second pass with qdr:y (Past year) and
+// top up to 6–10 genuine High/Medium buyers.
+const MIN_WARM_RESULTS = 5;
+const MAX_WARM_TOTAL = 10;
+const WIDEN_WARM_DATE_RANGE = 'qdr:y';
+const WIDEN_WARM_RESULTS_PER_QUERY = 8;
 
 async function generateLeads(input) {
   const { serperApiKey } = getConfig();
@@ -1683,6 +1764,56 @@ async function generateLeads(input) {
         }
       }
       merged.coldLeads = mergeScored(extrasScored, extras, input).coldLeads;
+    }
+  }
+
+  // 4c. Auto-widen the warm search window: if fewer than 5 warm leads passed
+  // after the requested window (e.g. qdr:m Past month), run a second pass with
+  // qdr:y (Past year), score the fresh candidates and top up to 6–10 real buyers.
+  const requestedRange = normaliseDateRange(input.dateRange);
+  if (merged.warmLeads.length < MIN_WARM_RESULTS && requestedRange !== WIDEN_WARM_DATE_RANGE) {
+    const excludeKeys = new Set(results.map((r) => dedupeKey(r.url)));
+    const widenInput = { ...input, dateRange: WIDEN_WARM_DATE_RANGE };
+    const widenResults = await collectLiveResults(warmPlan, [], widenInput, {
+      excludeKeys,
+      resultsPerQuery: WIDEN_WARM_RESULTS_PER_QUERY,
+    });
+    const freshWarm = widenResults.filter((r) => r.kind === 'warm' && !excludeKeys.has(dedupeKey(r.url)));
+    if (freshWarm.length) {
+      let widenScored = {};
+      if (aiPlanOk) {
+        try {
+          widenScored = await callChatModel({
+            system: SCORING_SYSTEM_PROMPT,
+            user: buildScoringPrompt(input, freshWarm),
+            maxTokens: 4000,
+            temperature: 0.5,
+          });
+        } catch (err) {
+          if (err instanceof HttpError && err.status === 500) throw err;
+          console.warn(`[leadpass] AI scoring unavailable for widened warm pass (${err && err.message}); using deterministic fallback messages.`);
+          widenScored = {};
+        }
+      }
+      const widenMerged = mergeScored(widenScored, freshWarm, input);
+      const seenWarm = new Set(merged.warmLeads.map((l) => dedupeKey(l.url)));
+      const platformCounts = {};
+      for (const lead of merged.warmLeads) {
+        const p = platformFromUrl(lead.url);
+        platformCounts[p] = (platformCounts[p] || 0) + 1;
+      }
+      for (const lead of widenMerged.warmLeads) {
+        if (merged.warmLeads.length >= MAX_WARM_TOTAL) break;
+        const key = dedupeKey(lead.url);
+        if (seenWarm.has(key)) continue;
+        const p = platformFromUrl(lead.url);
+        if ((platformCounts[p] || 0) >= warmPlatformCap(p)) continue;
+        seenWarm.add(key);
+        platformCounts[p] = (platformCounts[p] || 0) + 1;
+        merged.warmLeads.push(lead);
+      }
+      const rank = { High: 0, Medium: 1, Low: 2 };
+      merged.warmLeads.sort((a, b) => (rank[a.intentLevel] ?? 1) - (rank[b.intentLevel] ?? 1));
     }
   }
 
@@ -1798,7 +1929,13 @@ module.exports = {
   dedupeKey,
   normaliseDateRange,
   buildWarmQueries,
+  warmQueryTerms,
   WARM_PLATFORMS,
+  warmPlatformCap,
+  MAX_WARM_PER_PLATFORM,
+  MAX_WARM_PER_QA_PLATFORM,
+  MIN_WARM_RESULTS,
+  MAX_WARM_TOTAL,
   platformFromUrl,
   buildColdQuery,
   locationRegions,

@@ -803,8 +803,8 @@
           }
           if (requestId !== state.requestId) return;
 
-          // Only High-intent warm leads are shown; Medium and Low are hidden.
-          state.warm = data.warmLeads.map(normaliseWarm).filter(hasContent).filter((r) => r.intentLevel === 'High');
+          // Keep High and Medium intent buyers; only Low-intent off-topic threads are hidden.
+          state.warm = data.warmLeads.map(normaliseWarm).filter(hasContent).filter((r) => r.intentLevel !== 'Low');
           state.cold = data.coldLeads.map(normaliseCold).filter(hasContent);
           if (!state.warm.length && !state.cold.length) {
             throw new Error('The AI returned no leads. Add a little more detail and try again.');
