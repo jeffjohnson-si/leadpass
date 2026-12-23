@@ -36,7 +36,7 @@ const UPSTREAM_TIMEOUT_MS = Number(process.env.AI_TIMEOUT_MS) || 120000;
 const SERPER_TIMEOUT_MS = Number(process.env.SERPER_TIMEOUT_MS) || 20000;
 const MAX_FIELD_LENGTH = 200;
 const QUERIES_PER_SIDE = 3;
-const RESULTS_PER_QUERY = 3;
+const RESULTS_PER_QUERY = 5;
 
 const FIELDS = [
   { key: 'businessName', label: 'businessName' },
@@ -452,14 +452,16 @@ const WARM_INTENT_PHRASES = '("looking for" OR "anyone recommend" OR "recommenda
 // Short, natural buyer comments left under posts/videos — Reddit, YouTube,
 // Instagram and TikTok expose comment threads to Google Search.
 const WARM_COMMENT_PHRASES = '("where did you get" OR "where can i get" OR "who is your supplier" OR "do you ship to" OR "how much")';
+// Ultra-short phrase groups used when the location has 3+ regions so the whole
+// query stays short enough for Google/Serper to honour the site: operator.
+const SHORT_INTENT_PHRASES = '("looking for" OR "anyone recommend")';
+const SHORT_COMMENT_PHRASES = '("where can i get" OR "who is your supplier")';
 // One platform-targeted warm query per entry — every major social platform, Q&A
-// site and comment section, so buyers are found wherever they post:
-// Reddit ×2, Quora/Houzz ×2, X/Twitter, Facebook direct posts, LinkedIn posts,
-// Instagram, TikTok, Threads, Bluesky, plus 3 comment-section queries.
+// site and comment section, grouped to keep each run to ~10 Serper queries:
+// Reddit, Quora/Houzz, X/Twitter, Facebook direct posts, LinkedIn, Instagram,
+// TikTok, Threads/Bluesky, plus Reddit and YouTube comment queries.
 const WARM_PLATFORMS = [
   { key: 'reddit', label: 'Reddit', site: 'site:reddit.com' },
-  { key: 'reddit', label: 'Reddit', site: 'site:reddit.com' },
-  { key: 'qa', label: 'Quora / Houzz', site: '(site:quora.com OR site:houzz.com)' },
   { key: 'qa', label: 'Quora / Houzz', site: '(site:quora.com OR site:houzz.com)' },
   { key: 'social', label: 'X / Twitter', site: '(site:x.com OR site:twitter.com)' },
   {
@@ -471,8 +473,7 @@ const WARM_PLATFORMS = [
   { key: 'linkedin', label: 'LinkedIn posts', site: '(site:linkedin.com/posts OR site:linkedin.com/feed/update)' },
   { key: 'instagram', label: 'Instagram', site: '(site:instagram.com/p OR site:instagram.com/reel)' },
   { key: 'tiktok', label: 'TikTok', site: 'site:tiktok.com inurl:video' },
-  { key: 'threads', label: 'Threads', site: '(site:threads.net OR site:threads.com)' },
-  { key: 'bluesky', label: 'Bluesky', site: 'site:bsky.app' },
+  { key: 'threads', label: 'Threads / Bluesky', site: '(site:threads.net OR site:threads.com OR site:bsky.app)' },
   {
     key: 'comment',
     label: 'Reddit comments',
@@ -484,13 +485,6 @@ const WARM_PLATFORMS = [
     key: 'comment',
     label: 'YouTube comments',
     site: 'site:https://youtube.com',
-    phrases: WARM_COMMENT_PHRASES,
-    sourceType: 'Comment',
-  },
-  {
-    key: 'comment',
-    label: 'Instagram / TikTok comments',
-    site: '(site:instagram.com OR site:tiktok.com)',
     phrases: WARM_COMMENT_PHRASES,
     sourceType: 'Comment',
   },
@@ -597,18 +591,20 @@ function buildWarmQueries(warmPlan, input) {
     ? ''
     : regions.length === 1
       ? `"${regions[0]}"`
-      : `(${regions.map((r) => `"${r}"`).join(' OR ')})`;
+      : `(${regions.map((r) => (/\s/.test(r) ? `"${r}"` : r)).join(' OR ')})`;
 
   return WARM_PLATFORMS.map((platform, index) => {
     const keyword = shortWarmKeyword(terms.length ? terms[index % terms.length] : fallbackKeyword);
     const altKeyword = shortWarmKeyword(terms.length > 1 ? terms[(index + 1) % terms.length] : keyword);
-    const phrases = platform.phrases || WARM_INTENT_PHRASES;
+    const fullPhrases = platform.phrases || WARM_INTENT_PHRASES;
+    // Keep the query compact for multi-region locations (e.g. 5 regions).
+    const phrases = regions.length >= 3
+      ? (platform.phrases ? SHORT_COMMENT_PHRASES : SHORT_INTENT_PHRASES)
+      : fullPhrases;
     const query = cleanSpaces(`${keyword} ${locClause} ${phrases} ${platform.site}`);
+    // One alternate fallback keeps each job to at most 2 Serper calls.
     const fallbacks = [
-      cleanSpaces(`${keyword} ${locClause} "looking for" ${platform.site}`),
       cleanSpaces(`${altKeyword} ${locClause} "looking for" ${platform.site}`),
-      cleanSpaces(`${altKeyword} ${locClause} ${phrases} ${platform.site}`),
-      cleanSpaces(`${keyword} ${locClause} ${platform.site}`),
     ].filter((q) => q && q !== query);
     return {
       platformKey: platform.key,
@@ -1507,6 +1503,9 @@ async function serperSearch(query, tbs) {
         throw new HttpError(502, 'Serper rate-limited the request (429). Wait a moment and try again.');
       }
       const detail = (json && (json.message || (json.error && (json.error.message || json.error)))) || text.slice(0, 200) || `status ${response.status}`;
+      if (/not enough credits|insufficient credits|out of credits|no credits/i.test(String(detail))) {
+        throw new HttpError(502, 'Serper is out of credits ("Not enough credits"). Top up your Serper plan at serper.dev or replace SERPER_API_KEY in leadpass/.env, then restart the server.');
+      }
       throw new HttpError(502, `Serper error: ${String(detail).slice(0, 200)}`);
     }
 
@@ -1599,13 +1598,12 @@ async function collectLiveResults(warmPlan, coldPlan, input, options = {}) {
   const settled = await Promise.allSettled(
     jobs.map(async (job) => {
       if (job.kind === 'warm') {
-        // Run the strict warm query with the requested date range first; if it
-        // yields no usable discussion threads, try each broader fallback.
-        // A strict qdr:w / qdr:m that finds nothing falls back to qdr:y so the
-        // user still gets the freshest leads available instead of an empty screen.
-        const ranges = dateRange === 'qdr:y' ? ['qdr:y'] : [dateRange, 'qdr:y'];
+        // One requested range + at most one alternate fallback per job keeps
+        // Serper usage to ~10 queries per pass; the auto-widen second pass in
+        // generateLeads handles qdr:y top-up when fewer than MIN_WARM_RESULTS pass.
+        const ranges = [dateRange];
         for (const range of ranges) {
-          for (const q of [job.query, ...(job.fallbacks || [])]) {
+          for (const q of [job.query, ...(job.fallbacks || []).slice(0, 1)]) {
             if (!q) continue;
             const rows = await serperSearch(q, range);
             const usable = rows
@@ -1642,8 +1640,16 @@ async function collectLiveResults(warmPlan, coldPlan, input, options = {}) {
   const batches = [];
   let firstError = null;
   for (const outcome of settled) {
-    if (outcome.status === 'fulfilled') batches.push(outcome.value);
-    else if (!firstError) firstError = outcome.reason;
+    if (outcome.status === 'fulfilled') {
+      batches.push(outcome.value);
+    } else {
+      if (!firstError) firstError = outcome.reason;
+      // Credits / key failures affect every query — surface them instead of
+      // silently returning a partial handful of leads.
+      if (outcome.reason instanceof HttpError && /credits|API_KEY|rejected SERPER/i.test(outcome.reason.message || '')) {
+        throw outcome.reason;
+      }
+    }
   }
   if (!batches.length && firstError) throw firstError;
 
