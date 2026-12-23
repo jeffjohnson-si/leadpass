@@ -616,7 +616,10 @@ function buildColdFallbackQueries(coldPlan, input) {
 const COLD_THREAD_PATH = /\/(?:comments|status|groups|permalink|story|notes|search|reel|reels|videos?|watch|photo|photos|threads?|topic|topics|forum|forums|discussion|discussions|community|question|questions)\//i;
 
 // Directories, review aggregators, document sites and hosted page builders — never a cold lead.
-const COLD_EXCLUDED_HOSTS = /(?:^|\.)(?:scribd\.com|travelchinaguide\.com|yellowpages\.[a-z.]+|yelp\.[a-z.]+|tripadvisor\.[a-z.]+|expedia\.[a-z.]+|booking\.com|clutch\.co|goodfirms\.co|vercel\.app)$/i;
+const COLD_EXCLUDED_HOSTS = /(?:^|\.)(?:scribd\.com|travelchinaguide\.com|yellowpages\.[a-z.]+|yelp\.[a-z.]+|tripadvisor\.[a-z.]+|expedia\.[a-z.]+|booking\.com|clutch\.co|goodfirms\.co|vercel\.app|revenuebase\.ai)$/i;
+
+// Listicle / blog / directory patterns — an article about companies, never a buyer.
+const COLD_LISTICLE_CUE = /\b(?:top\s+(?:5|10|15|20|25|50)|best\s+athleisure|best\s+manufacturers|companies\s+based\s+in)\b|revenuebase\.ai/i;
 
 function isColdCandidate(link, title = '', snippet = '', businessName = '') {
   let u;
@@ -634,6 +637,10 @@ function isColdCandidate(link, title = '', snippet = '', businessName = '') {
   // Exclude PDFs / documents and directory or review-aggregator sites.
   if (/\.pdf$/i.test(u.pathname) || /\.pdf$/i.test(path)) return false;
   if (COLD_EXCLUDED_HOSTS.test(host)) return false;
+
+  // Exclude listicle / blog / directory articles ("top 10 …", "best manufacturers",
+  // "companies based in …", revenuebase.ai) — never a real prospect.
+  if (COLD_LISTICLE_CUE.test(`${title} ${snippet}`)) return false;
 
   // Drop plain social threads / posts (the warm-lead territory).
   if (host === 'reddit.com' || host.endsWith('.reddit.com')) return false;
@@ -669,8 +676,12 @@ const PHONE_RE = /\(?\+?\d[\d\s().-]{7,}\d\)?/g;
 
 // Extensions and domains that are never a real contact address.
 const BAD_EMAIL_TLD = /\.(?:png|jpe?g|gif|svg|webp|ico|bmp|tiff?|css|js|mjs|json|xml|pdf|zip|rar|mp4|mp3|woff2?|ttf|eot|avif)$/i;
-const BAD_EMAIL_DOMAIN = /(?:^|@)(?:example\.(?:com|org|net)|sentry\.io|sentry-next\.wixpress\.com|wixpress\.com|domain\.com|yourdomain\.com|email\.com|test\.com|localhost)$/i;
-const BAD_EMAIL_LOCAL = /^(?:user|username|name|email|your|youremail|your\.email|someone|test|sample|noreply|no-reply|donotreply|do-not-reply|postmaster|webmaster|privacy|abuse|security)$/i;
+const BAD_EMAIL_DOMAIN = /(?:^|@)(?:example\.(?:com|org|net)|sentry\.io|sentry-next\.wixpress\.com|wixpress\.com|domain\.com|yourdomain\.com|company\.com|yourcompany\.com|mycompany\.com|email\.com|test\.com|localhost)$/i;
+const BAD_EMAIL_LOCAL = /^(?:user|username|you|your|name|email|emailaddress|yourname|youremail|your\.email|someone|test|sample|noreply|no-reply|donotreply|do-not-reply|postmaster|webmaster|privacy|abuse|security)$/i;
+// Template/placeholder addresses that slip through if either half looks normal.
+const PLACEHOLDER_EMAIL = /^(?:you|name|email|yourname|youremail)@(?:company\.com|domain\.com|example\.(?:com|org|net))$/i;
+// Sentry and similar trackers emit 32-character hex ids as emails.
+const HEX_TRACKING_EMAIL = /[a-f0-9]{32}@/i;
 
 function isGoodEmail(raw) {
   const email = String(raw || '').trim().replace(/[.,;:]+$/, '').toLowerCase();
@@ -679,6 +690,8 @@ function isGoodEmail(raw) {
   if (BAD_EMAIL_TLD.test(domain)) return false;
   if (BAD_EMAIL_DOMAIN.test(domain)) return false;
   if (BAD_EMAIL_LOCAL.test(local)) return false;
+  if (PLACEHOLDER_EMAIL.test(email)) return false;
+  if (HEX_TRACKING_EMAIL.test(email)) return false;
   if (local.length > 64 || domain.length > 253) return false;
   return true;
 }
