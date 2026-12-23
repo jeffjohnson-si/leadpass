@@ -118,7 +118,7 @@ Return ONLY valid JSON matching this exact structure:
 {
   "warmLeads": [
     {
-      "keyword": "exact phrase buyers post when looking for this service",
+      "keyword": "exact phrase a buyer/customer of THIS business's product or service posts when looking to buy or find a supplier — include the product/service words and broader category synonyms (e.g. for yoga leggings: clothing manufacturer, apparel supplier); never seller/ad terms like factory, wholesale supplier, MOQ or price list",
       "platform": "best platform to monitor (e.g., Reddit, X, Quora, YouTube, LinkedIn, Instagram)",
       "intentLevel": "High",
       "replyScript": "natural, helpful 2-sentence reply that positions the business without sounding spammy"
@@ -133,7 +133,7 @@ Return ONLY valid JSON matching this exact structure:
     }
   ]
 }
-Provide 5 items for warmLeads and 5 items for coldLeads. For coldLeads, think about who would BUY or PARTNER with the core offer: downstream buyer organisations in OTHER industries (not competitors), B2B partners and decision-makers with a real website or contact page — not random social media posts or individual consumers.
+Provide 5 items for warmLeads and 5 items for coldLeads. For warmLeads, think about who is actively LOOKING TO BUY the exact product/service this business sells (in any of the target locations/countries/continents) and the words they would post on social media, Q&A sites and forums — e.g. "looking for a packaging supplier", "where can I buy custom boxes", "recommendations for a clothing manufacturer". Never output seller/ad keywords (factory, wholesale supplier, MOQ, price list, in stock, bulk order) — those attract competitors, not buyers. For coldLeads, think about who would BUY or PARTNER with the core offer: downstream buyer organisations in OTHER industries (not competitors), B2B partners and decision-makers with a real website or contact page — not random social media posts or individual consumers.
 STRICT RULE for coldLeads: never search for the user's own industry keywords or for businesses that manufacture or sell the same product/service as the user (e.g., if the user IS a packaging manufacturer, never search for "custom packaging manufacturer"; if the user IS a solar installer, never search for "solar installer"). First strictly analyse the user's specific industry and coreOffer to pick the most logical commercial buyers — never default to unrelated cookie-cutter examples (e.g., for solar installers: warehouses, manufacturing plants, cold storage facilities and large farms; for packaging: e-commerce brands; for web agencies: local clinics and firms) — then generate search queries targeting those buyers' websites and contact pages, never competitors' websites.
 Cold searchQuery values must target actual company websites / contact pages (not only LinkedIn or Crunchbase directory pages) so real emails and phone numbers can be found. Do not include markdown formatting or extra text outside the JSON.`;
 
@@ -151,10 +151,10 @@ function buildUserPrompt(input) {
 const SCORING_SYSTEM_PROMPT = `You are an expert B2B and local lead-generation strategist.
 You are given a business and a list of REAL search results found on the web. Each result has an id, kind ("warm" or "cold"), title, url, snippet and (for cold results) any visible contact details.
 
-For each WARM result (someone already posting, asking or talking about this need):
-- intentLevel: how ready this person is to buy right now — "High", "Medium" or "Low". Mark any genuine first-person buyer asking for a manufacturer, supplier, quote, or recommendation as "High" or "Medium"; score "Low" only for off-topic threads, vague non-buyers or seller ads (Low-intent warm results are discarded).
-- platform: the platform the result is on (e.g. Reddit, X, Facebook, LinkedIn, Instagram, TikTok, YouTube, or the website name).
-- replyScript: a natural, helpful 2-sentence reply or DM the business could send in response to that specific post — or, when the result is a public post/video found via a comment-section query (Reddit, YouTube), a reply the business can post directly under the buyer's comment. Reference a concrete detail from this result's title or snippet (quote or paraphrase it) so it is clearly written for that exact URL.
+For each WARM result (someone posting on social media / the web):
+- intentLevel: "High" or "Medium" ONLY if this person is genuinely looking to buy, source or get a recommendation for the exact product/service this business offers (compare against the Industry / niche and Core offer fields) and is a real potential customer — not a seller, not a job ad, not news or general chat. Seller / competitor / marketing posts are NOT buyers: company pages or suppliers advertising their own products (e.g. "customized all kinds of packaging boxes", "custom printed pouches from 500 pcs", "Looking for a reliable supplier?" posted by a supplier, "Are your products presented in a classy way?" company promos) must be scored "Low". Score "Low" for anything that is not a genuine buyer (Low-intent warm results are discarded before display).
+- platform: the platform the result is on (e.g. Reddit, Quora, X, Facebook, LinkedIn, Instagram, TikTok, YouTube, Threads, Bluesky, Houzz).
+- replyScript: a natural, helpful 2-sentence reply or DM the business could send in response to that specific post — or, when the result is a public post/video from a comment-section query, a reply the business can post directly under the buyer's comment. Reference a concrete detail from this result's title or snippet (quote or paraphrase it) so it is clearly written for that exact URL.
 
 For each COLD result (an organisation, B2B partner or decision-maker to approach):
 - intentLevel: how well this prospect fits as a BUYER or partner for the core offer — "High", "Medium" or "Low". Mark any company that manufactures or sells the exact same product/service as the user's industry (a direct competitor) as "Low". Low-intent cold results are discarded before display.
@@ -444,16 +444,18 @@ async function callChatModel({ system, user, maxTokens = 4000, temperature = 0.7
 // ---------------------------------------------------------------------------
 // Live web search — Serper (Google Search API)
 // ---------------------------------------------------------------------------
-// Warm leads: genuine buyers across the platforms where people actually ask for
-// supplier recommendations — Reddit and Quora/Houzz get 4 of the 5 query slots.
-const WARM_INTENT_PHRASES = '("anyone recommend" OR "can anyone recommend" OR "looking for recommendations" OR "where can I buy" OR "looking to buy" OR "looking for a supplier" OR "looking for a manufacturer" OR "looking for quotes")';
-// Short, natural buyer comments left under Reddit threads / YouTube videos —
-// Reddit and YouTube expose full comment threads to Google Search.
-const WARM_COMMENT_PHRASES = '("where did you get" OR "where can i get" OR "who is your supplier" OR "do you ship to" OR "how much for")';
-// One platform-targeted warm query per entry — 6 post/social queries + 2 dedicated
-// comment-section queries per run:
-// 2 × Reddit, 2 × Quora/Houzz, 1 × X/Twitter, 1 × Facebook direct posts,
-// 1 × Reddit comments, 1 × YouTube comments.
+// Warm leads: genuine buyers asking to buy/find the product or service — across
+// every major social platform, Q&A site and comment section.
+// Compact phrase groups — Google/Serper drops site: operators when queries get
+// too long, so keep the query short and let the filters do the heavy lifting.
+const WARM_INTENT_PHRASES = '("looking for" OR "anyone recommend" OR "recommendations" OR "where can i buy" OR "where to buy")';
+// Short, natural buyer comments left under posts/videos — Reddit, YouTube,
+// Instagram and TikTok expose comment threads to Google Search.
+const WARM_COMMENT_PHRASES = '("where did you get" OR "where can i get" OR "who is your supplier" OR "do you ship to" OR "how much")';
+// One platform-targeted warm query per entry — every major social platform, Q&A
+// site and comment section, so buyers are found wherever they post:
+// Reddit ×2, Quora/Houzz ×2, X/Twitter, Facebook direct posts, LinkedIn posts,
+// Instagram, TikTok, Threads, Bluesky, plus 3 comment-section queries.
 const WARM_PLATFORMS = [
   { key: 'reddit', label: 'Reddit', site: 'site:reddit.com' },
   { key: 'reddit', label: 'Reddit', site: 'site:reddit.com' },
@@ -466,6 +468,11 @@ const WARM_PLATFORMS = [
     // Direct single-post URLs only — never root/profile/page or multi-post group feeds.
     site: 'site:https://facebook.com (inurl:posts OR inurl:permalink.php OR inurl:share/p) -inurl:groups',
   },
+  { key: 'linkedin', label: 'LinkedIn posts', site: '(site:linkedin.com/posts OR site:linkedin.com/feed/update)' },
+  { key: 'instagram', label: 'Instagram', site: '(site:instagram.com/p OR site:instagram.com/reel)' },
+  { key: 'tiktok', label: 'TikTok', site: 'site:tiktok.com inurl:video' },
+  { key: 'threads', label: 'Threads', site: '(site:threads.net OR site:threads.com)' },
+  { key: 'bluesky', label: 'Bluesky', site: 'site:bsky.app' },
   {
     key: 'comment',
     label: 'Reddit comments',
@@ -477,6 +484,13 @@ const WARM_PLATFORMS = [
     key: 'comment',
     label: 'YouTube comments',
     site: 'site:https://youtube.com',
+    phrases: WARM_COMMENT_PHRASES,
+    sourceType: 'Comment',
+  },
+  {
+    key: 'comment',
+    label: 'Instagram / TikTok comments',
+    site: '(site:instagram.com OR site:tiktok.com)',
     phrases: WARM_COMMENT_PHRASES,
     sourceType: 'Comment',
   },
@@ -558,13 +572,19 @@ function warmQueryTerms(warmPlan, input) {
   return out;
 }
 
+// Keep query keywords short (max 4 words) so the serper/Google query stays
+// under the operator-honouring length limit.
+function shortWarmKeyword(term) {
+  return cleanSpaces(term).split(' ').filter(Boolean).slice(0, 4).join(' ');
+}
+
 /**
- * Build the 8 platform-targeted warm search queries for a run:
- *   Reddit, Quora/Houzz, X/Twitter, Facebook direct posts, plus 2 comment-section
- *   queries covering Reddit comments and YouTube comments.
- * The 6 post/social queries mix specific product keywords with broader buyer-category
- * terms ("clothing manufacturer", "apparel supplier", "private label manufacturer", …).
- * Each combines the business keyword + city + buyer-intent phrases + the platform site: operator.
+ * Build the platform-targeted warm search queries for a run — every major social
+ * platform, Q&A site and comment section (see WARM_PLATFORMS).
+ * Queries are deliberately compact: short product keyword + ALL target regions
+ * (e.g. ("USA" OR "UK" OR "Europe")) + a short buyer phrase group + the platform
+ * site: operator. Over-long queries cause Google/Serper to drop the site: operator
+ * and return off-platform/enemy pages, so fallbacks stay short too.
  * Comment queries are tagged sourceType: 'Comment'.
  * Facebook is queried for direct public post URLs (/posts/, /permalink.php, /share/p/)
  * only — group-feed / page-root links redirect mobile users to their personal news feed.
@@ -572,29 +592,93 @@ function warmQueryTerms(warmPlan, input) {
 function buildWarmQueries(warmPlan, input) {
   const terms = warmQueryTerms(warmPlan, input);
   const fallbackKeyword = cleanSpaces((input && (input.industry || input.coreOffer)) || '');
-  const city = cleanSpaces(String((input && input.location) || '').split(',')[0]);
+  const regions = locationRegions(input && input.location);
+  const locClause = regions.length === 0
+    ? ''
+    : regions.length === 1
+      ? `"${regions[0]}"`
+      : `(${regions.map((r) => `"${r}"`).join(' OR ')})`;
 
   return WARM_PLATFORMS.map((platform, index) => {
-    const keyword = terms.length ? terms[index % terms.length] : fallbackKeyword;
-    const hasCity = city && keyword.toLowerCase().includes(city.toLowerCase());
-    const locPart = city && !hasCity ? ` "${city}"` : '';
-    const base = `${keyword}${locPart}`.trim();
-    const cityOnly = city ? `"${city}"` : '';
+    const keyword = shortWarmKeyword(terms.length ? terms[index % terms.length] : fallbackKeyword);
+    const altKeyword = shortWarmKeyword(terms.length > 1 ? terms[(index + 1) % terms.length] : keyword);
     const phrases = platform.phrases || WARM_INTENT_PHRASES;
-    // Every fallback keeps the platform site: operator so results stay on-platform.
+    const query = cleanSpaces(`${keyword} ${locClause} ${phrases} ${platform.site}`);
     const fallbacks = [
-      `${base} ${platform.site}`,
-      cityOnly && cityOnly !== base ? `${cityOnly} ${phrases} ${platform.site}` : '',
-      cityOnly && cityOnly !== base ? `${cityOnly} ${platform.site}` : '',
-    ].filter(Boolean);
+      cleanSpaces(`${keyword} ${locClause} "looking for" ${platform.site}`),
+      cleanSpaces(`${altKeyword} ${locClause} "looking for" ${platform.site}`),
+      cleanSpaces(`${altKeyword} ${locClause} ${phrases} ${platform.site}`),
+      cleanSpaces(`${keyword} ${locClause} ${platform.site}`),
+    ].filter((q) => q && q !== query);
     return {
       platformKey: platform.key,
       platformLabel: platform.label,
       sourceType: platform.sourceType || 'Post',
-      query: `${base} ${phrases} ${platform.site}`,
+      query,
       fallbacks,
     };
   });
+}
+
+// ---------------------------------------------------------------------------
+// Warm relevance gate — the post must actually be about the user's product/service
+// ---------------------------------------------------------------------------
+// Words too generic to prove a post is about the business's product/service.
+const RELEVANCE_STOPWORDS = new Set([
+  'the', 'and', 'for', 'with', 'from', 'that', 'this', 'your', 'our', 'their', 'you', 'are',
+  'was', 'will', 'can', 'all', 'any', 'new', 'best', 'top', 'more', 'most', 'other', 'into',
+  'over', 'under', 'about', 'also', 'just', 'very', 'really', 'some', 'many', 'much', 'how',
+  'what', 'when', 'where', 'who', 'why', 'which', 'does', 'did', 'not', 'but', 'out', 'off',
+  'via', 'per', 'company', 'companies', 'business', 'businesses', 'service', 'services',
+  'solution', 'solutions', 'product', 'products', 'supplier', 'suppliers', 'manufacturer',
+  'manufacturers', 'vendor', 'vendors', 'wholesale', 'wholesaler', 'wholesalers', 'provider',
+  'providers', 'shop', 'store', 'buy', 'buyer', 'buyers', 'need', 'needs', 'needed', 'looking',
+  'find', 'finding', 'search', 'searching', 'order', 'orders', 'quote', 'quotes', 'price',
+  'prices', 'pricing', 'custom', 'customized', 'customised', 'private', 'local', 'online',
+  'global', 'worldwide', 'high', 'quality', 'premium', 'professional', 'agency', 'firm',
+  'studio', 'consultant', 'consulting', 'blog', 'post', 'posts', 'page', 'site', 'website',
+]);
+
+function stemToken(token) {
+  let t = String(token || '').toLowerCase();
+  if (t.length > 4) {
+    if (t.endsWith('ies')) t = t.slice(0, -3) + 'y';
+    else if (t.endsWith('ing')) t = t.slice(0, -3);
+    else if (t.endsWith('ed')) t = t.slice(0, -2);
+    else if (t.endsWith('es')) t = t.slice(0, -2);
+    else if (t.endsWith('s') && !t.endsWith('ss')) t = t.slice(0, -1);
+  }
+  return t;
+}
+
+// Stems of the product/service words from the user's industry, core offer, AI
+// keywords and broader buyer synonyms — used to keep only on-topic buyer posts.
+function warmRelevanceTerms(input, warmPlan) {
+  const terms = new Set();
+  const addFromText = (text) => {
+    for (const raw of String(text || '').toLowerCase().match(/[a-z][a-z0-9'-]{1,}/g) || []) {
+      const w = raw.replace(/^[-']+|[-']+$/g, '');
+      if (w.length < 2 || RELEVANCE_STOPWORDS.has(w)) continue;
+      const stem = stemToken(w);
+      if (stem.length >= 2) terms.add(stem);
+    }
+  };
+  addFromText(input && input.industry);
+  addFromText(input && input.coreOffer);
+  for (const item of Array.isArray(warmPlan) ? warmPlan : []) addFromText(item && item.keyword);
+  for (const t of warmQueryTerms(warmPlan, input)) addFromText(t);
+  return [...terms];
+}
+
+function isWarmRelevant(url, title, snippet, relevanceTerms) {
+  if (!relevanceTerms || !relevanceTerms.length) return true;
+  let urlText = '';
+  try {
+    const u = new URL(url);
+    urlText = `${u.hostname} ${u.pathname}`;
+  } catch { /* ignore */ }
+  const haystack = `${title} ${snippet} ${urlText}`.toLowerCase();
+  return relevanceTerms.some((term) => haystack.includes(term));
 }
 
 function buildColdQuery(item) {
@@ -1072,15 +1156,59 @@ function dedupeKey(link) {
   }
 }
 
-// Warm results must be an actual person or discussion asking for recommendations —
-// never a generic brand homepage, product page, directory listing, PDF, listicle,
-// competitor review or a seller ad disguised as a question.
-// Strict first-person buying intent required for EVERY warm lead (title or snippet):
-// "i'm looking for", "i am looking for", "we are looking for", "we're looking for",
-// "looking to buy", "where can i buy", "where can i get", "anyone recommend",
-// "can anyone recommend", "looking for a supplier", "looking for a manufacturer",
-// "looking for quotes". Nothing else qualifies.
-const EXPLICIT_BUYER_INTENT = /\b(?:(?:i(?:'|\u2019)m|i\s+am|we(?:'|\u2019)re|we\s+are)\s+looking\s+for(?!\s+ward\b)|looking\s+to\s+buy|where\s+can\s+i\s+(?:buy|get)|anyone\s+recommend|looking\s+for\s+(?:a\s+)?(?:suppliers?|manufacturers?|quotes?))\b/i;
+// Warm results must be an actual person or discussion asking to buy / find the
+// product or service — never a generic brand homepage, product page, directory
+// listing, PDF, listicle, competitor review or a seller ad disguised as a question.
+// Explicit buyer-seeking phrases (title or snippet): first-person asks, "where can
+// I buy/get", recommendation requests, supplier/manufacturer/quote requests and
+// buyer comments ("where did you get", "who is your supplier", "do you ship to", …).
+const EXPLICIT_BUYER_INTENT = new RegExp([
+  // First-person seeking
+  "(?:i(?:'|\\u2019)m|i\\s+am|we(?:'|\\u2019)re|we\\s+are)\\s+(?:looking\\s+for|searching\\s+for|trying\\s+to\\s+find|in\\s+need\\s+of|sourcing|in\\s+search\\s+of|on\\s+the\\s+(?:lookout|hunt)\\s+for|after)",
+  "(?:i|we)\\s+(?:want|would\\s+like|need)\\s+to\\s+(?:buy|purchase|order|find|source)",
+  "(?:i|we)\\s+need\\s+(?:a\\s+|an\\s+|some\\s+)?(?:suppliers?|manufacturers?|vendors?|wholesalers?|quotes?|prices?|pricing)",
+  "(?:i|we)\\s+need\\s+(?:help\\s+(?:finding|with|sourcing)|recommendations?|suggestions?)",
+  // Where to buy / find
+  "where\\s+(?:can|do|could|should)\\s+(?:i|we)\\s+(?:buy|get|find|purchase|order|source)",
+  "where\\s+(?:do|can|should)\\s+(?:people|you)\\s+(?:buy|get|find|purchase|order|source)",
+  "where\\s+to\\s+(?:buy|get|find|purchase|order|source)",
+  "best\\s+place\\s+to\\s+(?:buy|get|find|purchase|order)",
+  "who\\s+(?:sells|makes|manufactures|supplies|provides)\\b",
+  "(?:anyone|someone)\\s+know\\s+where",
+  // Recommendation requests
+  "anyone\\s+recommend",
+  "can\\s+anyone\\s+recommend",
+  "can\\s+someone\\s+recommend",
+  "(?:can|could)\\s+(?:anyone|someone|somebody|you)\\s+(?:recommend|suggest|point|help|advise)",
+  "(?:does\\s+)?(?:anyone|anybody|someone)\\s+(?:have|got|know|recommend|suggest|using|use)\\b",
+  "any\\s+recommendations?",
+  "any\\s+suggestions?",
+  "any\\s+good\\s+(?:suppliers?|manufacturers?|vendors?|companies|brands?|places?)",
+  "looking\\s+for\\s+recommendations?",
+  "recommendations?\\s+(?:for|on|of)",
+  "recommend\\s+(?:a|an|some|me)\\b",
+  "suggestions?\\s+for\\b",
+  "(?:what|which)\\s+(?:are|is)?\\s*(?:some\\s+|the\\s+)?(?:good|great|best|reliable|trusted|recommended|affordable)\\b",
+  "what\\s+(?:suppliers?|manufacturers?|companies|brands?|stores?|shops?)\\b",
+  "(?:what|which)\\s+(?:suppliers?|manufacturers?|companies|brands?|stores?|shops?)\\b",
+  "looking\\s+to\\s+buy",
+  "want\\s+to\\s+buy",
+  // Seeking a supplier / manufacturer / quote
+  "looking\\s+for\\s+(?:a\\s+|an\\s+|some\\s+)?(?:[a-z0-9-]+\\s+){0,3}(?:suppliers?|manufacturers?|vendors?|wholesalers?|distributors?|quotes?|prices?|pricing|producers?|makers?|compan(?:y|ies)|brands?|stores?|shops?|products?|services?)",
+  "which\\s+\\w+\\s+do\\s+you\\s+recommend\\b",
+  "need(?:ing)?\\s+(?:a\\s+|an\\s+|some\\s+)?(?:suppliers?|manufacturers?|vendors?|wholesalers?|quotes?|prices?|pricing)",
+  "seeking\\s+(?:a\\s+)?(?:suppliers?|manufacturers?|vendors?|quotes?)",
+  "who\\s+can\\s+(?:supply|make|manufacture|provide)",
+  // Buyer comments
+  "where\\s+did\\s+you\\s+get",
+  "who\\s+is\\s+your\\s+supplier",
+  "do\\s+you\\s+ship\\s+to",
+  "how\\s+much\\s+(?:for|is\\s+(?:this|it|that))",
+  "send\\s+me\\s+the\\s+link",
+  "price\\s+please",
+].join('|'), 'i');
+// Job ads, recruitment posts, press releases and similar are not buyers.
+const WARM_NON_BUYER_CUE = /\b(?:hiring|now\s+hiring|job\s+opening|job\s+vacancy|vacancies|apply\s+now|send\s+your\s+(?:cv|resume)|salary|recruiter|recruitment|join\s+our\s+team|we(?:'|\u2019)re\s+hiring|we\s+are\s+hiring|press\s+release|webinar)\b/i;
 // Directory / SEO / review / listicle words that mark a page as not a genuine buyer post.
 const WARM_BLOCKED_WORDS = /\b(?:reviews?|verified\s+operators?|director(?:y|ies)|contact\s+lists?|pdfs?|seo|guides?)\b/i;
 // Seller call-to-actions and factory-ad phrases — competitors masking ads as questions.
@@ -1108,6 +1236,21 @@ const SELLER_CTA_CUE = new RegExp([
   '\\bindustry\\s+update\\b',
   '\\bgovernment\\s+funding\\b',
   '\\bnewsletters?\\b',
+  // Seller page CTAs
+  '\\b(?:shop|order|buy)\\s+now\\b',
+  '\\bvisit\\s+(?:our|us|www)\\b',
+  '\\bcall\\s*:?\\s*\\+?\\(?\\d[\\d\\s().-]{6,}',
+  '\\bour\\s+(?:[a-z]+\\s+){0,2}(?:range|products?|catalogue|catalog|prices?|team)\\b',
+  '\\bcontact\\s+us\\b',
+  "\\bdon(?:'|\u2019)?t\\s+miss\\b",
+  // Supplier / manufacturer self-descriptions and seller phrasing
+  '\\bwe\\s+(?:are|(?:\'|\u2019)re)\\s+(?:a\\s+|an\\s+|the\\s+)?(?:leading\\s+|trusted\\s+|professional\\s+|reliable\\s+|custom\\s+|top\\s+)?(?:manufacturers?|suppliers?|factory|factories|exporters?|producers?|vendors?|compan(?:y|ies))\\b',
+  '\\bwe\\s+(?:supply|manufacture|produce|export)\\b',
+  '\\ball\\s+kinds\\s+of\\b',
+  '\\bfrom\\s+\\d+\\s*(?:pcs|pieces|units)\\b',
+  '\\bwelcome\\s+(?:to\\s+)?(?:contact|order|inquiry|enquiry|wholesale|bulk)\\b',
+  '\\bif\\s+you\\s+(?:ever\\s+)?need\\s+(?:a|an)\\s+(?:reliable|good|trusted)\\b',
+  '\\bour\\s+(?:company|factory|clients?)\\b',
   // Factory / seller-ad phrases (zero tolerance in warm leads)
   '\\bfactory\\b',
   '\\bone[\\s-]?stop\\b',
@@ -1126,10 +1269,25 @@ const SELLER_CTA_CUE = new RegExp([
 // Locations that mean "no specific area" — the location check is skipped for these.
 const GLOBAL_LOCATION = /\b(worldwide|global|globally|anywhere|any location|all locations|nationwide|international|remote|online|everywhere|n\/?a|none)\b/i;
 
+// Regions are split on , / & "and". Common region aliases help a buyer post
+// that says "United Kingdom" match a target of "UK", etc.
+const REGION_ALIASES = {
+  us: ['usa', 'united states', 'united states of america', 'america'],
+  usa: ['usa', 'united states', 'united states of america', 'america'],
+  'united states': ['usa', 'united states', 'america'],
+  uk: ['uk', 'united kingdom', 'britain', 'england', 'scotland', 'wales'],
+  'united kingdom': ['uk', 'united kingdom', 'britain', 'england'],
+  europe: ['europe', 'european', 'european union'],
+  eu: ['europe', 'european union'],
+  australia: ['australia', 'australian', 'aus'],
+  canada: ['canada', 'canadian'],
+};
+
 /**
- * Turn a free-text location ("Honiara, Solomon Islands") into the terms a real
- * local post would mention: the full string plus each comma-separated part
- * (city, region, country). Returns [] when the location is empty or global.
+ * Turn a free-text location ("Honiara, Solomon Islands", "USA, UK, and Europe")
+ * into the terms a real buyer post might mention: each parsed region, comma parts,
+ * the full string, plus common aliases (United Kingdom for UK, etc.).
+ * Returns [] when the location is empty or global.
  */
 function locationTerms(location) {
   const raw = cleanSpaces(location);
@@ -1137,10 +1295,20 @@ function locationTerms(location) {
   const terms = new Set();
   const add = (value) => {
     const t = cleanSpaces(value).toLowerCase();
-    if (t.length >= 3 && !GLOBAL_LOCATION.test(t)) terms.add(t);
+    if (t.length >= 2 && !GLOBAL_LOCATION.test(t)) terms.add(t);
   };
   add(raw);
   for (const part of raw.split(',')) add(part);
+  for (const region of locationRegions(raw)) {
+    add(region);
+    const aliases = REGION_ALIASES[region.toLowerCase()];
+    if (aliases) aliases.forEach(add);
+  }
+  // Add aliases for comma parts too (e.g. "UK" in "London, UK").
+  for (const part of raw.split(',')) {
+    const aliases = REGION_ALIASES[cleanSpaces(part).toLowerCase()];
+    if (aliases) aliases.forEach(add);
+  }
   return [...terms];
 }
 
@@ -1224,13 +1392,19 @@ function isWarmCandidate(link, title = '', snippet = '', location = '') {
   const hashtags = text.match(/#\w+/g) || [];
   if (hashtags.length >= 2) return false;
 
+  // Titles starting with promotional emojis or announcement phrases are seller/brand
+  // promo posts on any platform ("🚀 Big projects…", "We work with…").
+  if (isFacebookPromoTitle(title)) return false;
+
   // Directories, PDFs, listicles, SEO pages, guides and reviews are not genuine buyer posts.
   if (/\.pdf$/i.test(u.pathname) || /\.pdf$/i.test(path)) return false;
   if (WARM_BLOCKED_WORDS.test(text)) return false;
 
-  // Require an explicit first-person buyer-seeking phrase in the title or snippet
-  // ("i'm looking for", "anyone recommend", "where can i buy", …). Nothing else
-  // qualifies, so factory ads, seller promos and vague mentions are rejected.
+  // Job ads, hiring posts, press releases and webinars are not buyers.
+  if (WARM_NON_BUYER_CUE.test(text)) return false;
+
+  // Require an explicit buyer-seeking phrase in the title or snippet
+  // ("i'm looking for", "anyone recommend", "where can i buy", …).
   if (!EXPLICIT_BUYER_INTENT.test(text)) return false;
 
   const isFacebook = host === 'facebook.com' || host.endsWith('.facebook.com');
@@ -1238,13 +1412,15 @@ function isWarmCandidate(link, title = '', snippet = '', location = '') {
   // sentence of the snippet — not buried at the end of a business-page post.
   const fbQuestion = isFacebook && EXPLICIT_BUYER_INTENT.test(`${title} ${firstSentence(snippet)}`);
 
-  // --- Direct single-post / thread URLs only: reddit.com, x.com (Twitter),
-  //     facebook.com direct posts, quora.com, houzz.com, youtube.com ---
+  // --- Direct single-post / thread URLs from every major social platform.
+  //     Location coverage is handled by the region-targeted queries
+  //     (("USA" OR "UK" OR "Europe")) — genuine buyer posts rarely repeat their
+  //     location in the snippet, so a hard location-string check would drop them.
   if (host === 'reddit.com' || host.endsWith('.reddit.com')) {
-    return /\/comments\//i.test(path) && matchesLocation(u, title, snippet, locationTerms(location));
+    return /\/comments\//i.test(path);
   }
   if (host === 'x.com' || host.endsWith('.x.com') || host === 'twitter.com' || host.endsWith('.twitter.com')) {
-    return /\/status\/\d+/i.test(path) && matchesLocation(u, title, snippet, locationTerms(location));
+    return /\/status\/\d+/i.test(path);
   }
   // Facebook: direct single-post URLs only (/posts/, /permalink.php, /share/p/).
   // Multi-post group feeds (/groups/...) are always rejected — they show pinned
@@ -1259,29 +1435,41 @@ function isWarmCandidate(link, title = '', snippet = '', location = '') {
     // or announcement phrases ("Big projects…", "Commercial rooftop…", "We work with…").
     if (isFacebookPromoTitle(title)) return false;
     // The buyer question must appear in the title or the first sentence of the snippet.
-    if (!fbQuestion) return false;
-    return matchesLocation(u, title, snippet, locationTerms(location));
+    return fbQuestion;
+  }
+  if (host === 'linkedin.com' || host.endsWith('.linkedin.com')) {
+    // LinkedIn posts / feed updates only — NOT /pulse/ articles or profiles.
+    if (/\/pulse\//i.test(path)) return false;
+    return /\/(?:posts|feed\/update)\//i.test(path);
+  }
+  if (host === 'instagram.com' || host.endsWith('.instagram.com')) {
+    return /^\/(?:p|reel)\/[^/]+/i.test(path);
+  }
+  if (host === 'tiktok.com' || host.endsWith('.tiktok.com')) {
+    return /\/video\/\d+/i.test(path);
+  }
+  if (host === 'threads.net' || host.endsWith('.threads.net') || host === 'threads.com' || host.endsWith('.threads.com')) {
+    return /\/post\/[^/]+/i.test(path);
+  }
+  if (host === 'bsky.app' || host.endsWith('.bsky.app')) {
+    return /^\/profile\/[^/]+\/post\/[^/]+/i.test(path);
   }
   if (host === 'quora.com' || host.endsWith('.quora.com')) {
     // Question pages: /Where-can-I-... or /topic/.../question ; not profiles or search.
     const segments = path.split('/').filter(Boolean);
     if (segments.some((s) => /^(profile|search|topic)$/i.test(s) && segments.length === 1)) return false;
-    const isQuestion = /^(where|how|what|why|who|when|can|is|are|do|does|should|which)-/i.test(segments[0] || '')
+    return /^(where|how|what|why|who|when|can|is|are|do|does|should|which)-/i.test(segments[0] || '')
       || segments.some((s) => /-(?:i|you|we|to|for|in|a|the)-/i.test(s) && s.length > 12);
-    return isQuestion && matchesLocation(u, title, snippet, locationTerms(location));
   }
   if (host === 'houzz.com' || host.endsWith('.houzz.com')) {
     // Discussion threads only — not pro profiles, photos or product pages.
-    const isDiscussion = /\/discussions\//i.test(path) || /^\/t\//i.test(path) || /\/topic\//i.test(path) || /\/forum\//i.test(path);
-    return isDiscussion && matchesLocation(u, title, snippet, locationTerms(location));
+    return /\/discussions\//i.test(path) || /^\/t\//i.test(path) || /\/topic\//i.test(path) || /\/forum\//i.test(path);
   }
   if (host === 'youtube.com' || host.endsWith('.youtube.com')) {
-    const isWatch = /^\/watch$/i.test(path) && Boolean(u.searchParams.get('v'));
-    return isWatch && matchesLocation(u, title, snippet, locationTerms(location));
+    return (/^\/watch$/i.test(path) && Boolean(u.searchParams.get('v'))) || /^\/shorts\/[^/]+/i.test(path);
   }
 
-  // Warm leads only come from the supported single-post / thread platforms —
-  // LinkedIn, Instagram, TikTok and other websites are not warm candidates.
+  // Warm leads only come from the supported social platforms above.
   return false;
 }
 
@@ -1404,6 +1592,9 @@ async function collectLiveResults(warmPlan, coldPlan, input, options = {}) {
   });
 
   const dateRange = normaliseDateRange(input.dateRange);
+  // Product/service relevance stems — a warm candidate must actually mention the
+  // user's product or service, not just any buyer question.
+  const relevanceTerms = warmRelevanceTerms(input, warmPlan);
 
   const settled = await Promise.allSettled(
     jobs.map(async (job) => {
@@ -1422,6 +1613,7 @@ async function collectLiveResults(warmPlan, coldPlan, input, options = {}) {
               .filter(({ row, url }) => url
                 && !excludeSet.has(dedupeKey(url))
                 && !isOwnBusiness(row.title || '', row.snippet || '', input.businessName || '')
+                && isWarmRelevant(url, row.title || '', row.snippet || '', relevanceTerms)
                 && isWarmCandidate(url, row.title || '', row.snippet || '', input.location || ''))
               .slice(0, resultsPerQuery)
               .map(({ row, url }) => ({ ...row, _url: url, _range: range, _sourceType: job.sourceType || 'Post' }));
@@ -1525,7 +1717,7 @@ async function collectLiveResults(warmPlan, coldPlan, input, options = {}) {
 // Merge the AI's scores + messages with the real Serper results
 // ---------------------------------------------------------------------------
 // Canonical platform labels derived from the post URL (accurate for display).
-const KNOWN_PLATFORMS = new Set(['Reddit', 'X', 'LinkedIn', 'Facebook', 'Quora', 'Houzz', 'Instagram', 'TikTok', 'YouTube']);
+const KNOWN_PLATFORMS = new Set(['Reddit', 'X', 'LinkedIn', 'Facebook', 'Quora', 'Houzz', 'Instagram', 'TikTok', 'YouTube', 'Threads', 'Bluesky']);
 
 function platformFromUrl(link) {
   try {
@@ -1539,6 +1731,8 @@ function platformFromUrl(link) {
     if (host === 'instagram.com' || host.endsWith('.instagram.com')) return 'Instagram';
     if (host === 'tiktok.com' || host.endsWith('.tiktok.com')) return 'TikTok';
     if (host === 'youtube.com' || host.endsWith('.youtube.com') || host === 'youtu.be') return 'YouTube';
+    if (host === 'threads.net' || host.endsWith('.threads.net') || host === 'threads.com' || host.endsWith('.threads.com')) return 'Threads';
+    if (host === 'bsky.app' || host.endsWith('.bsky.app')) return 'Bluesky';
     return host;
   } catch {
     return 'Web';
@@ -1937,6 +2131,9 @@ module.exports = {
   normaliseDateRange,
   buildWarmQueries,
   warmQueryTerms,
+  warmRelevanceTerms,
+  isWarmRelevant,
+  locationTerms,
   WARM_PLATFORMS,
   warmPlatformCap,
   MAX_WARM_PER_PLATFORM,
