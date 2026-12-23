@@ -34,7 +34,10 @@ const DEFAULT_MODEL = 'gpt-4o-mini';
 const DEFAULT_SERPER_URL = 'https://google.serper.dev/search';
 const DEFAULT_TAVILY_URL = 'https://api.tavily.com/search';
 const TAVILY_MAX_RESULTS = 8;
-const TAVILY_DAYS_BY_RANGE = { 'qdr:w': 7, 'qdr:m': 30, 'qdr:y': 365 };
+// Warm queries pass include_domains instead of Google site: operators, and only
+// pass days when the window is 30 days or less (qdr:w → 7, qdr:m → 30; qdr:y omitted).
+const TAVILY_WARM_INCLUDE_DOMAINS = ['reddit.com', 'quora.com', 'x.com', 'houzz.com', 'youtube.com', 'facebook.com'];
+const TAVILY_DAYS_BY_RANGE = { 'qdr:w': 7, 'qdr:m': 30 };
 const UPSTREAM_TIMEOUT_MS = Number(process.env.AI_TIMEOUT_MS) || 120000;
 const SERPER_TIMEOUT_MS = Number(process.env.SERPER_TIMEOUT_MS) || 20000;
 const MAX_FIELD_LENGTH = 200;
@@ -1507,20 +1510,40 @@ async function serperSearch(query, tbs) {
   }
 }
 
-// Tavily Search (primary provider). Warm queries pass days mapped from their
-// date range (qdr:w→7, qdr:m→30, qdr:y→365); cold queries omit days.
-async function tavilySearch(query, tbs) {
+// Tavily expects natural-language queries, not Google boolean syntax. Strip
+// site:/inurl:/filetype: operators, parentheses, OR and quotes:
+//   'custom gift boxes (usa OR uk) ("looking for" OR "anyone recommend") (site:reddit.com OR site:quora.com)'
+//   -> 'custom gift boxes usa uk looking for anyone recommend'
+//   '"contact us" "custom corrugated mailers" USA site:*.com inurl:contact'
+//   -> 'contact us custom corrugated mailers USA'
+function cleanTavilyQuery(query) {
+  let q = String(query || '');
+  q = q.replace(/(?:-)?(?:site|inurl|allinurl|intitle|allintitle|filetype|related|link):\S+/gi, ' ');
+  q = q.replace(/[()]/g, ' ');
+  q = q.replace(/\bOR\b/g, ' ');
+  q = q.replace(/["“”‘’]/g, ' ');
+  return cleanSpaces(q);
+}
+
+// Tavily Search (primary provider). Warm queries use include_domains for the
+// social platforms and pass days only when ≤30 (qdr:w→7, qdr:m→30; qdr:y omitted);
+// cold queries omit both include_domains and days.
+async function tavilySearch(query, tbs, options = {}) {
   const { tavilyApiKey, tavilyUrl } = getConfig();
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), SERPER_TIMEOUT_MS);
+  const warm = Boolean(options && options.warm);
   const payload = {
     api_key: tavilyApiKey,
-    query,
+    query: cleanTavilyQuery(query),
     search_depth: 'basic',
     max_results: TAVILY_MAX_RESULTS,
   };
-  const days = tbs ? TAVILY_DAYS_BY_RANGE[tbs] : undefined;
-  if (days) payload.days = days;
+  if (warm) {
+    payload.include_domains = TAVILY_WARM_INCLUDE_DOMAINS;
+    const days = tbs ? TAVILY_DAYS_BY_RANGE[tbs] : undefined;
+    if (days && days <= 30) payload.days = days;
+  }
 
   try {
     const response = await fetch(tavilyUrl, {
@@ -1575,9 +1598,9 @@ async function tavilySearch(query, tbs) {
 
 // Search provider router: Tavily is primary when TAVILY_API_KEY is set;
 // Serper is kept only as a secondary fallback when TAVILY_API_KEY is empty.
-async function webSearch(query, tbs) {
+async function webSearch(query, tbs, options = {}) {
   const { tavilyApiKey } = getConfig();
-  if (tavilyApiKey) return tavilySearch(query, tbs);
+  if (tavilyApiKey) return tavilySearch(query, tbs, options);
   return serperSearch(query, tbs);
 }
 
@@ -1659,8 +1682,9 @@ async function collectLiveResults(warmPlan, coldPlan, input, options = {}) {
     jobs.map(async (job) => {
       if (job.kind === 'warm') {
         // One query per warm job (4 warm jobs max) with the requested date range
-        // (Tavily "days": qdr:w→7, qdr:m→30, qdr:y→365).
-        const rows = await webSearch(job.query, dateRange);
+        // (Tavily "days": qdr:w→7, qdr:m→30; qdr:y omits days and include_domains
+        // targets the social platforms instead of site: operators in the query).
+        const rows = await webSearch(job.query, dateRange, { warm: true });
         const usable = rows
           .map((row) => ({ row, url: normaliseLink(row && row.link) }))
           .filter(({ row, url }) => url
@@ -2123,6 +2147,7 @@ module.exports = {
   shouldEnrich,
   collectLiveResults,
   tavilySearch,
+  cleanTavilyQuery,
   webSearch,
   fetchFallbackColdEntries,
   MAX_WARM_QUERIES,
