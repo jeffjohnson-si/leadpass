@@ -538,6 +538,8 @@ function warmQueryTerms(warmPlan, input) {
     addBroad(`${core} supplier`);
     addBroad(`private label ${core} manufacturer`);
   }
+  // Broad fallback buying terms that work across categories.
+  addBroad('custom supplier');
   // Interleave specific product keywords with broader category terms.
   const out = [];
   const seen = new Set();
@@ -681,10 +683,10 @@ function buildColdFallbackQueries(coldPlan, input) {
 const COLD_THREAD_PATH = /\/(?:comments|status|groups|permalink|story|notes|search|reel|reels|videos?|watch|photo|photos|threads?|topic|topics|forum|forums|discussion|discussions|community|question|questions)\//i;
 
 // Directories, review aggregators, document sites and hosted page builders — never a cold lead.
-const COLD_EXCLUDED_HOSTS = /(?:^|\.)(?:scribd\.com|travelchinaguide\.com|yellowpages\.[a-z.]+|yelp\.[a-z.]+|tripadvisor\.[a-z.]+|expedia\.[a-z.]+|booking\.com|clutch\.co|goodfirms\.co|vercel\.app|revenuebase\.ai)$/i;
+const COLD_EXCLUDED_HOSTS = /(?:^|\.)(?:scribd\.com|travelchinaguide\.com|yellowpages\.[a-z.]+|yelp\.[a-z.]+|tripadvisor\.[a-z.]+|expedia\.[a-z.]+|booking\.com|clutch\.co|goodfirms\.co|vercel\.app|revenuebase\.ai|f6s\.com|companydata\.com|crunchbase\.com|zoominfo\.com|apollo\.io|dnb\.com)$/i;
 
 // Listicle / blog / directory patterns — an article about companies, never a buyer.
-const COLD_LISTICLE_CUE = /\b(?:top\s+(?:5|10|15|20|25|50)|best\s+athleisure|best\s+manufacturers|companies\s+based\s+in)\b|revenuebase\.ai/i;
+const COLD_LISTICLE_CUE = /\btop\s+\d+\b|\b\d+\s+top\b|\blist\s+of\b|\bcompanies\s+in\b|\bstartups\s+in\b|\bbest\s+athleisure\b|\bbest\s+manufacturers\b|\bcompanies\s+based\s+in\b|revenuebase\.ai/i;
 
 function isColdCandidate(link, title = '', snippet = '', businessName = '') {
   let u;
@@ -1332,13 +1334,15 @@ async function serperSearch(query, tbs) {
   }
 }
 
-// Max warm results per platform per run. Reddit and Quora hold the highest
-// concentration of real buyers, so they get a higher cap (5); other platforms stay at 2.
+// Max warm results per platform per run. Reddit has the highest concentration of
+// real buyers (6), Quora next (4); other platforms stay at 2.
 const MAX_WARM_PER_PLATFORM = 2;
-const MAX_WARM_PER_QA_PLATFORM = 5;
-const HIGH_SIGNAL_WARM_PLATFORMS = new Set(['Reddit', 'Quora']);
+const MAX_WARM_PER_REDDIT = 6;
+const MAX_WARM_PER_QUORA = 4;
 function warmPlatformCap(platform) {
-  return HIGH_SIGNAL_WARM_PLATFORMS.has(platform) ? MAX_WARM_PER_QA_PLATFORM : MAX_WARM_PER_PLATFORM;
+  if (platform === 'Reddit') return MAX_WARM_PER_REDDIT;
+  if (platform === 'Quora') return MAX_WARM_PER_QUORA;
+  return MAX_WARM_PER_PLATFORM;
 }
 
 // Run the 2 clean, broad downstream-buyer fallback queries (individual-region
@@ -1668,10 +1672,10 @@ function buildFallbackPlan(input) {
   return { warmPlan: [], coldPlan };
 }
 
-// Warm auto-widen: if fewer than 5 warm leads survive the requested window
-// (typically qdr:m Past month), run a second pass with qdr:y (Past year) and
-// top up to 6–10 genuine High/Medium buyers.
-const MIN_WARM_RESULTS = 5;
+// Warm auto-widen: if fewer than 6 warm leads survive the requested window
+// (typically qdr:m Past month), run a second pass with qdr:y (Past year) using
+// broader buyer synonyms and top up to 6–10 genuine High/Medium buyers.
+const MIN_WARM_RESULTS = 6;
 const MAX_WARM_TOTAL = 10;
 const WIDEN_WARM_DATE_RANGE = 'qdr:y';
 const WIDEN_WARM_RESULTS_PER_QUERY = 8;
@@ -1767,14 +1771,17 @@ async function generateLeads(input) {
     }
   }
 
-  // 4c. Auto-widen the warm search window: if fewer than 5 warm leads passed
+  // 4c. Auto-widen the warm search window: if fewer than 6 warm leads passed
   // after the requested window (e.g. qdr:m Past month), run a second pass with
-  // qdr:y (Past year), score the fresh candidates and top up to 6–10 real buyers.
+  // qdr:y (Past year) using broader buyer synonyms ("packaging supplier",
+  // "packaging manufacturer", "clothing manufacturer", "custom supplier", …),
+  // score the fresh candidates and top up to 6–10 real buyers.
   const requestedRange = normaliseDateRange(input.dateRange);
   if (merged.warmLeads.length < MIN_WARM_RESULTS && requestedRange !== WIDEN_WARM_DATE_RANGE) {
     const excludeKeys = new Set(results.map((r) => dedupeKey(r.url)));
     const widenInput = { ...input, dateRange: WIDEN_WARM_DATE_RANGE };
-    const widenResults = await collectLiveResults(warmPlan, [], widenInput, {
+    // Empty AI plan forces buildWarmQueries onto the broad buyer-synonym terms.
+    const widenResults = await collectLiveResults([], [], widenInput, {
       excludeKeys,
       resultsPerQuery: WIDEN_WARM_RESULTS_PER_QUERY,
     });
@@ -1933,7 +1940,8 @@ module.exports = {
   WARM_PLATFORMS,
   warmPlatformCap,
   MAX_WARM_PER_PLATFORM,
-  MAX_WARM_PER_QA_PLATFORM,
+  MAX_WARM_PER_REDDIT,
+  MAX_WARM_PER_QUORA,
   MIN_WARM_RESULTS,
   MAX_WARM_TOTAL,
   platformFromUrl,
