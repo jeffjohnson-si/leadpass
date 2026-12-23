@@ -152,7 +152,7 @@ const SCORING_SYSTEM_PROMPT = `You are an expert B2B and local lead-generation s
 You are given a business and a list of REAL search results found on the web. Each result has an id, kind ("warm" or "cold"), title, url, snippet and (for cold results) any visible contact details.
 
 For each WARM result (someone already posting, asking or talking about this need):
-- intentLevel: how ready this person is to buy right now — "High", "Medium" or "Low". Score "Low" for anything off-topic, not a genuine buyer, or a seller ad (Low-intent warm results are discarded before display).
+- intentLevel: how ready this person is to buy right now — "High", "Medium" or "Low". Score "High" ONLY for genuine buyers actively seeking/asking to buy; score "Medium" or "Low" for anything else (off-topic, vague interest, seller ads). Only "High"-intent warm results are displayed — Medium and Low are discarded.
 - platform: the platform the result is on (e.g. Reddit, X, Facebook, LinkedIn, Instagram, TikTok, YouTube, or the website name).
 - replyScript: a natural, helpful 2-sentence reply or DM the business could send in response to that specific post — or, when the result is a public post/video found via a comment-section query (Reddit, YouTube), a reply the business can post directly under the buyer's comment. Reference a concrete detail from this result's title or snippet (quote or paraphrase it) so it is clearly written for that exact URL.
 
@@ -463,8 +463,8 @@ const WARM_PLATFORMS = [
   {
     key: 'facebook',
     label: 'Facebook direct posts',
-    // Direct public post URLs only — never root/profile/page/group-feed links.
-    site: 'site:https://facebook.com (inurl:posts OR inurl:permalink.php OR inurl:share/p)',
+    // Direct single-post URLs only — never root/profile/page or multi-post group feeds.
+    site: 'site:https://facebook.com (inurl:posts OR inurl:permalink.php OR inurl:share/p) -inurl:groups',
   },
   {
     key: 'comment',
@@ -995,13 +995,12 @@ function dedupeKey(link) {
 // Warm results must be an actual person or discussion asking for recommendations —
 // never a generic brand homepage, product page, directory listing, PDF, listicle,
 // competitor review or a seller ad disguised as a question.
-// Genuine buyer intent phrasing a real buyer would post ("looking forward to" is not buyer intent).
-// Explicit buyer-seeking phrases only — no loose "need a" / bare "looking for" that matches sales ads.
-const BUYER_INTENT = /\b(?:(?:i\s+am|i(?:'|\u2019)m|we\s+are|we(?:'|\u2019)re)\s+looking(?!\s+forward\b)|anyone\s+recommend|can\s+anyone\s+recommend|looking\s+for\s+recommendations?|where\s+can\s+i\s+buy|looking\s+to\s+buy|looking\s+for\s+a\s+(?:suppliers?|manufacturers?|vendors?|providers?)|looking\s+for\s+quotes?|want\s+to\s+buy|need\s+advice|anyone\s+bought|has\s+anyone\s+used)\b/i;
-// Explicit buyer question/comment phrases left in public comment sections — required
-// before Instagram / TikTok / YouTube results are accepted, and enough on their own
-// to count as buyer intent on any warm platform.
-const COMMENT_BUYER_INTENT = /\b(?:where\s+did\s+you\s+get|where\s+can\s+i\s+(?:get|buy|order)|who\s+is\s+your\s+supplier|do\s+you\s+ship\s+to|how\s+much\s+(?:for|is\s+(?:this|it|that))|send\s+me\s+the\s+link|looking\s+for\s+a\s+(?:suppliers?|manufacturers?|vendors?)|price\s+please)\b/i;
+// Strict first-person buying intent required for EVERY warm lead (title or snippet):
+// "i'm looking for", "i am looking for", "we are looking for", "we're looking for",
+// "looking to buy", "where can i buy", "where can i get", "anyone recommend",
+// "can anyone recommend", "looking for a supplier", "looking for a manufacturer",
+// "looking for quotes". Nothing else qualifies.
+const EXPLICIT_BUYER_INTENT = /\b(?:(?:i(?:'|\u2019)m|i\s+am|we(?:'|\u2019)re|we\s+are)\s+looking\s+for(?!\s+ward\b)|looking\s+to\s+buy|where\s+can\s+i\s+(?:buy|get)|anyone\s+recommend|looking\s+for\s+(?:a\s+)?(?:suppliers?|manufacturers?|quotes?))\b/i;
 // Directory / SEO / review / listicle words that mark a page as not a genuine buyer post.
 const WARM_BLOCKED_WORDS = /\b(?:reviews?|verified\s+operators?|director(?:y|ies)|contact\s+lists?|pdfs?|seo|guides?)\b/i;
 // Seller call-to-actions and factory-ad phrases — competitors masking ads as questions.
@@ -1029,6 +1028,19 @@ const SELLER_CTA_CUE = new RegExp([
   '\\bindustry\\s+update\\b',
   '\\bgovernment\\s+funding\\b',
   '\\bnewsletters?\\b',
+  // Factory / seller-ad phrases (zero tolerance in warm leads)
+  '\\bfactory\\b',
+  '\\bone[\\s-]?stop\\b',
+  '\\bin\\s+stock\\b',
+  '\\bbulk\\s+orders?\\b',
+  '\\bwelcome\\s+global\\s+importers?\\b',
+  '\\bprice\\s+lists?\\b',
+  '\\bwholesale\\s+suppliers?\\b',
+  '\\b(?:oem|odm)\\b',
+  '\\bmoq\\b',
+  '\\bdm\\s+for\\b',
+  '\\bwhatsapp\\b',
+  '\\bwechat\\b',
 ].join('|'), 'i');
 
 // Locations that mean "no specific area" — the location check is skipped for these.
@@ -1098,9 +1110,6 @@ function isSelfPromo(title = '', snippet = '') {
 // announcement phrases are ads/announcements, not buyer posts.
 const FB_LEADING_EMOJI = /^[\s"'“”‘’|•·:–—-]*\p{Extended_Pictographic}/u;
 const FB_PROMO_TITLE = /^[\s"'“”‘’|•·:–—-]*(?:big\s+projects?|commercial\s+rooftop|we\s+work\s+with|handles?\s+commercial|proud\s+to\s+work)\b/i;
-// On Facebook, the buyer question must appear in the title or the first sentence
-// of the snippet — not buried at the end of a contractor's business-page post.
-const FB_BUYER_QUESTION = /\b(?:looking\s+for|anyone\s+recommend|recommendations?\s+for)\b/i;
 
 function firstSentence(text) {
   const t = cleanSpaces(text);
@@ -1139,27 +1148,29 @@ function isWarmCandidate(link, title = '', snippet = '', location = '') {
   if (/\.pdf$/i.test(u.pathname) || /\.pdf$/i.test(path)) return false;
   if (WARM_BLOCKED_WORDS.test(text)) return false;
 
-  // Must read like a real first-person buyer asking for help or recommendations.
-  // Comment-section buyer questions ("how much is this", "do you ship to", …) also qualify.
-  // On Facebook, a "looking for" / "anyone recommend" / "recommendations for" question
-  // in the title or first sentence also qualifies (checked strictly below).
-  const isFacebook = host === 'facebook.com' || host.endsWith('.facebook.com');
-  const fbQuestion = isFacebook && FB_BUYER_QUESTION.test(`${title} ${firstSentence(snippet)}`);
-  const hasBuyerIntent = BUYER_INTENT.test(text) || fbQuestion;
-  const hasCommentIntent = COMMENT_BUYER_INTENT.test(text);
-  if (!hasBuyerIntent && !hasCommentIntent) return false;
+  // Require an explicit first-person buyer-seeking phrase in the title or snippet
+  // ("i'm looking for", "anyone recommend", "where can i buy", …). Nothing else
+  // qualifies, so factory ads, seller promos and vague mentions are rejected.
+  if (!EXPLICIT_BUYER_INTENT.test(text)) return false;
 
-  // --- Social / discussion platforms only: require a real post or thread URL ---
+  const isFacebook = host === 'facebook.com' || host.endsWith('.facebook.com');
+  // On Facebook the explicit buyer phrase must be in the title or the first
+  // sentence of the snippet — not buried at the end of a business-page post.
+  const fbQuestion = isFacebook && EXPLICIT_BUYER_INTENT.test(`${title} ${firstSentence(snippet)}`);
+
+  // --- Direct single-post / thread URLs only: reddit.com, x.com (Twitter),
+  //     facebook.com direct posts, quora.com, houzz.com, youtube.com ---
   if (host === 'reddit.com' || host.endsWith('.reddit.com')) {
     return /\/comments\//i.test(path) && matchesLocation(u, title, snippet, locationTerms(location));
   }
   if (host === 'x.com' || host.endsWith('.x.com') || host === 'twitter.com' || host.endsWith('.twitter.com')) {
     return /\/status\/\d+/i.test(path) && matchesLocation(u, title, snippet, locationTerms(location));
   }
-  // Facebook: direct public post URLs ONLY (/posts/, /permalink.php, /share/p/).
-  // Root, profile, page and group-feed URLs are rejected because they redirect
-  // mobile users to their personal News Feed instead of the buyer's post.
+  // Facebook: direct single-post URLs only (/posts/, /permalink.php, /share/p/).
+  // Multi-post group feeds (/groups/...) are always rejected — they show pinned
+  // factory ads on top of buyer comments — as are root, profile and page URLs.
   if (isFacebook) {
+    if (/\/groups\//i.test(path)) return false;
     const isDirectPost = /\/posts\//i.test(path)
       || /^\/permalink\.php$/i.test(path)
       || /^\/share\/p\//i.test(path);
@@ -1167,17 +1178,9 @@ function isWarmCandidate(link, title = '', snippet = '', location = '') {
     // Reject business-page promo posts: titles starting with promotional emojis
     // or announcement phrases ("Big projects…", "Commercial rooftop…", "We work with…").
     if (isFacebookPromoTitle(title)) return false;
-    // The buyer question must appear in the title or the first sentence of the
-    // snippet — not buried at the end of a contractor's page post.
+    // The buyer question must appear in the title or the first sentence of the snippet.
     if (!fbQuestion) return false;
-    // Group posts are assumed local (the group itself is the community).
-    if (/^\/groups\/[^/]+\/posts\//i.test(path)) return true;
     return matchesLocation(u, title, snippet, locationTerms(location));
-  }
-  if (host === 'linkedin.com' || host.endsWith('.linkedin.com')) {
-    // LinkedIn posts / feed updates only — NOT /pulse/ news articles or profiles.
-    if (/\/pulse\//i.test(path)) return false;
-    return /\/(?:posts|feed\/update)\//i.test(path) && matchesLocation(u, title, snippet, locationTerms(location));
   }
   if (host === 'quora.com' || host.endsWith('.quora.com')) {
     // Question pages: /Where-can-I-... or /topic/.../question ; not profiles or search.
@@ -1192,23 +1195,13 @@ function isWarmCandidate(link, title = '', snippet = '', location = '') {
     const isDiscussion = /\/discussions\//i.test(path) || /^\/t\//i.test(path) || /\/topic\//i.test(path) || /\/forum\//i.test(path);
     return isDiscussion && matchesLocation(u, title, snippet, locationTerms(location));
   }
-  // Comment-section platforms: public post/video URLs are accepted ONLY when the
-  // snippet carries an explicit buyer question/comment phrase (checked above).
-  if (host === 'instagram.com' || host.endsWith('.instagram.com')) {
-    const isPublicPost = /^\/(?:p|reel)\/[^/]+/i.test(path);
-    return hasCommentIntent && isPublicPost && matchesLocation(u, title, snippet, locationTerms(location));
-  }
-  if (host === 'tiktok.com' || host.endsWith('.tiktok.com')) {
-    const isPublicVideo = /\/video\/\d+/i.test(path);
-    return hasCommentIntent && isPublicVideo && matchesLocation(u, title, snippet, locationTerms(location));
-  }
   if (host === 'youtube.com' || host.endsWith('.youtube.com')) {
     const isWatch = /^\/watch$/i.test(path) && Boolean(u.searchParams.get('v'));
-    return hasCommentIntent && isWatch && matchesLocation(u, title, snippet, locationTerms(location));
+    return isWatch && matchesLocation(u, title, snippet, locationTerms(location));
   }
 
-  // Warm leads only come from the supported social platforms and public comment
-  // sections — other websites are not warm candidates.
+  // Warm leads only come from the supported single-post / thread platforms —
+  // LinkedIn, Instagram, TikTok and other websites are not warm candidates.
   return false;
 }
 
@@ -1532,9 +1525,9 @@ function mergeScored(scored, results, input) {
         replyScript: msg,
       };
     })
-    // Keep only High and Medium intent matches — Low-intent warm leads are
-    // off-topic (phones, gold sellers, news, etc.) and must never reach the UI or CSV.
-    .filter((lead) => lead.intentLevel !== 'Low');
+    // Keep ONLY High-intent warm leads — Medium and Low warm leads are hidden
+    // so only undeniable buyers appear in the UI and CSV.
+    .filter((lead) => lead.intentLevel === 'High');
 
   const coldLeads = results
     .filter((r) => r.kind === 'cold')
