@@ -32,9 +32,16 @@ const PORT = Number(process.env.PORT) || 3000;
 const DEFAULT_BASE_URL = 'https://api.openai.com/v1';
 const DEFAULT_MODEL = 'gpt-4o-mini';
 const DEFAULT_SERPER_URL = 'https://google.serper.dev/search';
+const DEFAULT_TAVILY_URL = 'https://api.tavily.com/search';
+const TAVILY_MAX_RESULTS = 8;
+const TAVILY_DAYS_BY_RANGE = { 'qdr:w': 7, 'qdr:m': 30, 'qdr:y': 365 };
 const UPSTREAM_TIMEOUT_MS = Number(process.env.AI_TIMEOUT_MS) || 120000;
 const SERPER_TIMEOUT_MS = Number(process.env.SERPER_TIMEOUT_MS) || 20000;
 const MAX_FIELD_LENGTH = 200;
+// Hard cap on total search-provider queries per run (1000 free Tavily credits
+// per month / 6 queries per run ≈ 165 client batches).
+const MAX_WARM_QUERIES = 4;
+const MAX_COLD_QUERIES = 2;
 const QUERIES_PER_SIDE = 3;
 const RESULTS_PER_QUERY = 5;
 
@@ -91,6 +98,8 @@ function getConfig() {
     reasoningMaxTokens: Number(process.env.REASONING_MAX_TOKENS) || 0,
     serperApiKey: (process.env.SERPER_API_KEY || '').trim(),
     serperUrl: (process.env.SERPER_API_URL || DEFAULT_SERPER_URL).trim(),
+    tavilyApiKey: (process.env.TAVILY_API_KEY || '').trim(),
+    tavilyUrl: (process.env.TAVILY_API_URL || DEFAULT_TAVILY_URL).trim(),
   };
 }
 
@@ -448,7 +457,7 @@ async function callChatModel({ system, user, maxTokens = 4000, temperature = 0.7
 // every major social platform, Q&A site and comment section.
 // Compact phrase groups — Google/Serper drops site: operators when queries get
 // too long, so keep the query short and let the filters do the heavy lifting.
-const WARM_INTENT_PHRASES = '("looking for" OR "anyone recommend" OR "recommendations" OR "where can i buy" OR "where to buy")';
+const WARM_INTENT_PHRASES = '("looking for" OR "anyone recommend" OR "where can i buy" OR "where can i get" OR "who is your supplier")';
 // Short, natural buyer comments left under posts/videos — Reddit, YouTube,
 // Instagram and TikTok expose comment threads to Google Search.
 const WARM_COMMENT_PHRASES = '("where did you get" OR "where can i get" OR "who is your supplier" OR "do you ship to" OR "how much")';
@@ -456,39 +465,21 @@ const WARM_COMMENT_PHRASES = '("where did you get" OR "where can i get" OR "who 
 // query stays short enough for Google/Serper to honour the site: operator.
 const SHORT_INTENT_PHRASES = '("looking for" OR "anyone recommend")';
 const SHORT_COMMENT_PHRASES = '("where can i get" OR "who is your supplier")';
-// One platform-targeted warm query per entry — every major social platform, Q&A
-// site and comment section, grouped to keep each run to ~10 Serper queries:
-// Reddit, Quora/Houzz, X/Twitter, Facebook direct posts, LinkedIn, Instagram,
-// TikTok, Threads/Bluesky, plus Reddit and YouTube comment queries.
+// Cap total search queries per run to 6 (4 warm + 2 cold) so 1,000 free Tavily
+// credits cover ~165 client batches. Platforms are grouped so every major social
+// network is still covered within the 4 warm queries (each query returns up to 8
+// Tavily results = up to 32 warm candidates per run).
 const WARM_PLATFORMS = [
-  { key: 'reddit', label: 'Reddit', site: 'site:reddit.com' },
-  { key: 'qa', label: 'Quora / Houzz', site: '(site:quora.com OR site:houzz.com)' },
-  { key: 'social', label: 'X / Twitter', site: '(site:x.com OR site:twitter.com)' },
+  { key: 'reddit_qa', label: 'Reddit / Quora / Houzz', site: '(site:reddit.com OR site:quora.com OR site:houzz.com)' },
+  { key: 'x_threads', label: 'X / Threads / Bluesky', site: '(site:x.com OR site:twitter.com OR site:threads.net OR site:threads.com OR site:bsky.app)' },
   {
     key: 'facebook',
     label: 'Facebook direct posts',
     // Direct single-post URLs only — never root/profile/page or multi-post group feeds.
     site: 'site:https://facebook.com (inurl:posts OR inurl:permalink.php OR inurl:share/p) -inurl:groups',
   },
-  { key: 'linkedin', label: 'LinkedIn posts', site: '(site:linkedin.com/posts OR site:linkedin.com/feed/update)' },
-  { key: 'instagram', label: 'Instagram', site: '(site:instagram.com/p OR site:instagram.com/reel)' },
-  { key: 'tiktok', label: 'TikTok', site: 'site:tiktok.com inurl:video' },
-  { key: 'threads', label: 'Threads / Bluesky', site: '(site:threads.net OR site:threads.com OR site:bsky.app)' },
-  {
-    key: 'comment',
-    label: 'Reddit comments',
-    site: 'site:reddit.com',
-    phrases: WARM_COMMENT_PHRASES,
-    sourceType: 'Comment',
-  },
-  {
-    key: 'comment',
-    label: 'YouTube comments',
-    site: 'site:https://youtube.com',
-    phrases: WARM_COMMENT_PHRASES,
-    sourceType: 'Comment',
-  },
-];
+  { key: 'visual', label: 'Instagram / TikTok / YouTube / LinkedIn', site: '(site:instagram.com OR site:tiktok.com OR site:youtube.com OR site:linkedin.com/posts)' },
+].slice(0, MAX_WARM_QUERIES);
 const BUSINESS_OPERATORS = '(inurl:contact OR "contact us" OR "email us" OR "phone" OR site:linkedin.com/company)';
 
 const cleanSpaces = (value) => String(value == null ? '' : value).replace(/\s+/g, ' ').trim();
@@ -595,23 +586,18 @@ function buildWarmQueries(warmPlan, input) {
 
   return WARM_PLATFORMS.map((platform, index) => {
     const keyword = shortWarmKeyword(terms.length ? terms[index % terms.length] : fallbackKeyword);
-    const altKeyword = shortWarmKeyword(terms.length > 1 ? terms[(index + 1) % terms.length] : keyword);
     const fullPhrases = platform.phrases || WARM_INTENT_PHRASES;
     // Keep the query compact for multi-region locations (e.g. 5 regions).
-    const phrases = regions.length >= 3
-      ? (platform.phrases ? SHORT_COMMENT_PHRASES : SHORT_INTENT_PHRASES)
-      : fullPhrases;
+    const phrases = regions.length >= 3 ? SHORT_INTENT_PHRASES : fullPhrases;
     const query = cleanSpaces(`${keyword} ${locClause} ${phrases} ${platform.site}`);
-    // One alternate fallback keeps each job to at most 2 Serper calls.
-    const fallbacks = [
-      cleanSpaces(`${altKeyword} ${locClause} "looking for" ${platform.site}`),
-    ].filter((q) => q && q !== query);
     return {
       platformKey: platform.key,
       platformLabel: platform.label,
       sourceType: platform.sourceType || 'Post',
       query,
-      fallbacks,
+      // No extra fallback queries: the 6-query/run cap (4 warm + 2 cold) leaves
+      // no room, and each query returns up to 8 results already.
+      fallbacks: [],
     };
   });
 }
@@ -1521,6 +1507,80 @@ async function serperSearch(query, tbs) {
   }
 }
 
+// Tavily Search (primary provider). Warm queries pass days mapped from their
+// date range (qdr:w→7, qdr:m→30, qdr:y→365); cold queries omit days.
+async function tavilySearch(query, tbs) {
+  const { tavilyApiKey, tavilyUrl } = getConfig();
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), SERPER_TIMEOUT_MS);
+  const payload = {
+    api_key: tavilyApiKey,
+    query,
+    search_depth: 'basic',
+    max_results: TAVILY_MAX_RESULTS,
+  };
+  const days = tbs ? TAVILY_DAYS_BY_RANGE[tbs] : undefined;
+  if (days) payload.days = days;
+
+  try {
+    const response = await fetch(tavilyUrl, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${tavilyApiKey}`,
+      },
+      body: JSON.stringify(payload),
+      signal: controller.signal,
+    });
+    const text = await response.text();
+    let json = null;
+    try {
+      json = JSON.parse(text);
+    } catch {
+      /* non-JSON upstream body */
+    }
+
+    if (!response.ok) {
+      const detailRaw = (json && (json.detail && (json.detail.error || json.detail) || json.message || json.error)) || text.slice(0, 200) || `status ${response.status}`;
+      const detail = typeof detailRaw === 'string' ? detailRaw : JSON.stringify(detailRaw);
+      if (response.status === 401 || response.status === 403) {
+        throw new HttpError(502, `Tavily rejected TAVILY_API_KEY (${response.status}): ${String(detail).slice(0, 160)}. Check TAVILY_API_KEY in leadpass/.env.`);
+      }
+      if (response.status === 429 || response.status === 432 || response.status === 433) {
+        throw new HttpError(502, `Tavily rate/usage limit reached (${response.status}): ${String(detail).slice(0, 160)}`);
+      }
+      throw new HttpError(502, `Tavily error: ${String(detail).slice(0, 200)}`);
+    }
+
+    const results = Array.isArray(json && json.results) ? json.results : [];
+    return results.map((r) => {
+      const row = {
+        title: (r && r.title) || '',
+        link: (r && r.url) || '',
+        snippet: (r && (r.content || r.snippet)) || '',
+      };
+      if (r && r.published_date) row.date = String(r.published_date).slice(0, 10);
+      return row;
+    });
+  } catch (err) {
+    if (err instanceof HttpError) throw err;
+    if (err && err.name === 'AbortError') {
+      throw new HttpError(504, 'Tavily took too long to respond. Try again.');
+    }
+    throw new HttpError(502, `Could not reach Tavily at ${tavilyUrl}. Check TAVILY_API_URL and your connection.`);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+// Search provider router: Tavily is primary when TAVILY_API_KEY is set;
+// Serper is kept only as a secondary fallback when TAVILY_API_KEY is empty.
+async function webSearch(query, tbs) {
+  const { tavilyApiKey } = getConfig();
+  if (tavilyApiKey) return tavilySearch(query, tbs);
+  return serperSearch(query, tbs);
+}
+
 // Max warm results per platform per run. Reddit has the highest concentration of
 // real buyers (6), Quora next (4); other platforms stay at 2.
 const MAX_WARM_PER_PLATFORM = 2;
@@ -1541,7 +1601,7 @@ async function fetchFallbackColdEntries(coldPlan, input, { limit = MAX_COLD_RESU
   const queries = buildColdFallbackQueries(coldPlan, input);
   if (!queries.length) return [];
 
-  const outcomes = await Promise.allSettled(queries.map((q) => serperSearch(q)));
+  const outcomes = await Promise.allSettled(queries.map((q) => webSearch(q)));
   const entries = [];
   const seen = new Set(excludeKeys);
 
@@ -1580,12 +1640,12 @@ async function collectLiveResults(warmPlan, coldPlan, input, options = {}) {
     : new Set(Array.isArray(initialExclude) ? initialExclude : []);
   const resultsPerQuery = Number(options && options.resultsPerQuery) || RESULTS_PER_QUERY;
 
-  // 8 platform-targeted warm queries per run: 6 post/social queries (Reddit,
-  // Quora/Houzz, X/Twitter, Facebook direct posts) + 2 dedicated comment-section queries.
-  buildWarmQueries(warmPlan, input).forEach((built) => {
+  // Hard cap: 4 warm queries (grouped platforms) + 2 cold queries = 6 search
+  // provider calls per run, so 1,000 free Tavily credits cover ~165 batches.
+  buildWarmQueries(warmPlan, input).slice(0, MAX_WARM_QUERIES).forEach((built) => {
     jobs.push({ kind: 'warm', ...built });
   });
-  coldPlan.slice(0, QUERIES_PER_SIDE).forEach((item) => {
+  coldPlan.slice(0, MAX_COLD_QUERIES).forEach((item) => {
     const built = buildColdQuery(item);
     if (built) jobs.push({ kind: 'cold', ...built });
   });
@@ -1598,42 +1658,30 @@ async function collectLiveResults(warmPlan, coldPlan, input, options = {}) {
   const settled = await Promise.allSettled(
     jobs.map(async (job) => {
       if (job.kind === 'warm') {
-        // One requested range + at most one alternate fallback per job keeps
-        // Serper usage to ~10 queries per pass; the auto-widen second pass in
-        // generateLeads handles qdr:y top-up when fewer than MIN_WARM_RESULTS pass.
-        const ranges = [dateRange];
-        for (const range of ranges) {
-          for (const q of [job.query, ...(job.fallbacks || []).slice(0, 1)]) {
-            if (!q) continue;
-            const rows = await serperSearch(q, range);
-            const usable = rows
-              .map((row) => ({ row, url: normaliseLink(row && row.link) }))
-              .filter(({ row, url }) => url
-                && !excludeSet.has(dedupeKey(url))
-                && !isOwnBusiness(row.title || '', row.snippet || '', input.businessName || '')
-                && isWarmRelevant(url, row.title || '', row.snippet || '', relevanceTerms)
-                && isWarmCandidate(url, row.title || '', row.snippet || '', input.location || ''))
-              .slice(0, resultsPerQuery)
-              .map(({ row, url }) => ({ ...row, _url: url, _range: range, _sourceType: job.sourceType || 'Post' }));
-            if (usable.length) return { kind: job.kind, rows: usable };
-          }
-        }
-        return { kind: job.kind, rows: [] };
-      }
-
-      // Cold: find real organisations / partners / decision-makers — no date range.
-      for (const q of [job.query, job.fallback].filter(Boolean)) {
-        const rows = await serperSearch(q);
+        // One query per warm job (4 warm jobs max) with the requested date range
+        // (Tavily "days": qdr:w→7, qdr:m→30, qdr:y→365).
+        const rows = await webSearch(job.query, dateRange);
         const usable = rows
           .map((row) => ({ row, url: normaliseLink(row && row.link) }))
           .filter(({ row, url }) => url
-            && isColdCandidate(url, row.title || '', row.snippet || '', input.businessName || ''))
-          .slice(0, RESULTS_PER_QUERY)
-          .map(({ row, url }) => ({ ...row, _url: url }));
-        if (usable.length) return { kind: job.kind, rows: usable };
-        if (job.fallback === job.query) break;
+            && !excludeSet.has(dedupeKey(url))
+            && !isOwnBusiness(row.title || '', row.snippet || '', input.businessName || '')
+            && isWarmRelevant(url, row.title || '', row.snippet || '', relevanceTerms)
+            && isWarmCandidate(url, row.title || '', row.snippet || '', input.location || ''))
+          .slice(0, resultsPerQuery)
+          .map(({ row, url }) => ({ ...row, _url: url, _range: dateRange, _sourceType: job.sourceType || 'Post' }));
+        return { kind: job.kind, rows: usable };
       }
-      return { kind: job.kind, rows: [] };
+
+      // Cold: one query per cold job (2 cold jobs max), no date range (days omitted).
+      const rows = await webSearch(job.query);
+      const usable = rows
+        .map((row) => ({ row, url: normaliseLink(row && row.link) }))
+        .filter(({ row, url }) => url
+          && isColdCandidate(url, row.title || '', row.snippet || '', input.businessName || ''))
+        .slice(0, resultsPerQuery)
+        .map(({ row, url }) => ({ ...row, _url: url }));
+      return { kind: job.kind, rows: usable };
     }),
   );
 
@@ -1646,7 +1694,7 @@ async function collectLiveResults(warmPlan, coldPlan, input, options = {}) {
       if (!firstError) firstError = outcome.reason;
       // Credits / key failures affect every query — surface them instead of
       // silently returning a partial handful of leads.
-      if (outcome.reason instanceof HttpError && /credits|API_KEY|rejected SERPER/i.test(outcome.reason.message || '')) {
+      if (outcome.reason instanceof HttpError && /credits|API_KEY|rejected SERPER|Tavily/i.test(outcome.reason.message || '')) {
         throw outcome.reason;
       }
     }
@@ -1697,30 +1745,13 @@ async function collectLiveResults(warmPlan, coldPlan, input, options = {}) {
     }
   }
 
-  // Guarantee cold leads never come back empty: if the planned cold queries
-  // returned fewer than MIN_COLD_RESULTS live results, run 2 clean, broad Serper
-  // queries against the downstream buyer industries using individual regions
-  // (no restrictive operators) and top up to MAX_COLD_RESULTS real B2B prospects.
-  // These flow through the same contact scraping (enrichColdContacts) as the
-  // planned cold results.
-  const coldCount = results.filter((r) => r.kind === 'cold').length;
-  if (coldCount < MIN_COLD_RESULTS) {
-    const excludeKeys = new Set(results.filter((r) => r.kind === 'cold').map((r) => dedupeKey(r.url)));
-    const extras = await fetchFallbackColdEntries(coldPlan, input, {
-      limit: MAX_COLD_RESULTS - coldCount,
-      excludeKeys,
-    });
-    for (const entry of extras) {
-      seen.add(dedupeKey(entry.url));
-      results.push(entry);
-    }
-  }
-
+  // The 6-query budget (4 warm + 2 cold) is fully spent here — no extra
+  // fallback/top-up search calls are made per run.
   return results;
 }
 
 // ---------------------------------------------------------------------------
-// Merge the AI's scores + messages with the real Serper results
+// Merge the AI's scores + messages with the real search results
 // ---------------------------------------------------------------------------
 // Canonical platform labels derived from the post URL (accurate for display).
 const KNOWN_PLATFORMS = new Set(['Reddit', 'X', 'LinkedIn', 'Facebook', 'Quora', 'Houzz', 'Instagram', 'TikTok', 'YouTube', 'Threads', 'Bluesky']);
@@ -1881,9 +1912,9 @@ const WIDEN_WARM_DATE_RANGE = 'qdr:y';
 const WIDEN_WARM_RESULTS_PER_QUERY = 8;
 
 async function generateLeads(input) {
-  const { serperApiKey } = getConfig();
-  if (!serperApiKey) {
-    throw new HttpError(500, 'SERPER_API_KEY is not set on the server. Add it to leadpass/.env and restart the server.');
+  const { serperApiKey, tavilyApiKey } = getConfig();
+  if (!tavilyApiKey && !serperApiKey) {
+    throw new HttpError(500, 'No search provider configured. Add TAVILY_API_KEY (or SERPER_API_KEY) to leadpass/.env and restart the server.');
   }
 
   // 1. Ask the AI for warm keywords and cold search queries. If the AI provider
@@ -1911,10 +1942,10 @@ async function generateLeads(input) {
     coldPlan = buildFallbackPlan(input).coldPlan;
   }
 
-  // 2. Search the live web: top warm queries + top cold queries, deduplicated.
+  // 2. Search the live web with the 6-query budget: 4 warm + 2 cold, deduplicated.
   const results = await collectLiveResults(warmPlan, coldPlan, input);
   if (!results.length) {
-    throw new HttpError(502, 'Serper returned no live results for these queries. Try again or make the location / niche more specific.');
+    throw new HttpError(502, 'The search provider returned no live results for these queries. Try again or make the location / niche more specific.');
   }
 
   // 2b. Enrich cold results with real contacts (email / phone / contact page)
@@ -1941,90 +1972,9 @@ async function generateLeads(input) {
   }
 
   // 4. Merge real results (title / url / snippet) with scores and messages.
-  const merged = mergeScored(scoredRaw, results, input);
-
-  // 4b. Guarantee cold leads never return 0: if every planned cold result was
-  // discarded (e.g. the plan searched the user's own industry and the AI scored
-  // those competitors Low), run the 2 clean downstream-buyer fallback queries
-  // (using individual regions), scrape their contacts, score them and use them.
-  const coldFallbackUsed = results.some((r) => r.kind === 'cold' && r.fromFallback);
-  if (!merged.coldLeads.length && !coldFallbackUsed) {
-    const excludeKeys = new Set(results.map((r) => dedupeKey(r.url)));
-    const extras = await fetchFallbackColdEntries(coldPlan, input, { limit: MAX_COLD_RESULTS, excludeKeys });
-    if (extras.length) {
-      await enrichColdContacts(extras);
-      let extrasScored = {};
-      if (aiPlanOk) {
-        try {
-          extrasScored = await callChatModel({
-            system: SCORING_SYSTEM_PROMPT,
-            user: buildScoringPrompt(input, extras),
-            maxTokens: 4000,
-            temperature: 0.5,
-          });
-        } catch (err) {
-          if (err instanceof HttpError && err.status === 500) throw err;
-          extrasScored = {};
-        }
-      }
-      merged.coldLeads = mergeScored(extrasScored, extras, input).coldLeads;
-    }
-  }
-
-  // 4c. Auto-widen the warm search window: if fewer than 6 warm leads passed
-  // after the requested window (e.g. qdr:m Past month), run a second pass with
-  // qdr:y (Past year) using broader buyer synonyms ("packaging supplier",
-  // "packaging manufacturer", "clothing manufacturer", "custom supplier", …),
-  // score the fresh candidates and top up to 6–10 real buyers.
-  const requestedRange = normaliseDateRange(input.dateRange);
-  if (merged.warmLeads.length < MIN_WARM_RESULTS && requestedRange !== WIDEN_WARM_DATE_RANGE) {
-    const excludeKeys = new Set(results.map((r) => dedupeKey(r.url)));
-    const widenInput = { ...input, dateRange: WIDEN_WARM_DATE_RANGE };
-    // Empty AI plan forces buildWarmQueries onto the broad buyer-synonym terms.
-    const widenResults = await collectLiveResults([], [], widenInput, {
-      excludeKeys,
-      resultsPerQuery: WIDEN_WARM_RESULTS_PER_QUERY,
-    });
-    const freshWarm = widenResults.filter((r) => r.kind === 'warm' && !excludeKeys.has(dedupeKey(r.url)));
-    if (freshWarm.length) {
-      let widenScored = {};
-      if (aiPlanOk) {
-        try {
-          widenScored = await callChatModel({
-            system: SCORING_SYSTEM_PROMPT,
-            user: buildScoringPrompt(input, freshWarm),
-            maxTokens: 4000,
-            temperature: 0.5,
-          });
-        } catch (err) {
-          if (err instanceof HttpError && err.status === 500) throw err;
-          console.warn(`[leadpass] AI scoring unavailable for widened warm pass (${err && err.message}); using deterministic fallback messages.`);
-          widenScored = {};
-        }
-      }
-      const widenMerged = mergeScored(widenScored, freshWarm, input);
-      const seenWarm = new Set(merged.warmLeads.map((l) => dedupeKey(l.url)));
-      const platformCounts = {};
-      for (const lead of merged.warmLeads) {
-        const p = platformFromUrl(lead.url);
-        platformCounts[p] = (platformCounts[p] || 0) + 1;
-      }
-      for (const lead of widenMerged.warmLeads) {
-        if (merged.warmLeads.length >= MAX_WARM_TOTAL) break;
-        const key = dedupeKey(lead.url);
-        if (seenWarm.has(key)) continue;
-        const p = platformFromUrl(lead.url);
-        if ((platformCounts[p] || 0) >= warmPlatformCap(p)) continue;
-        seenWarm.add(key);
-        platformCounts[p] = (platformCounts[p] || 0) + 1;
-        merged.warmLeads.push(lead);
-      }
-      const rank = { High: 0, Medium: 1, Low: 2 };
-      merged.warmLeads.sort((a, b) => (rank[a.intentLevel] ?? 1) - (rank[b.intentLevel] ?? 1));
-    }
-  }
-
-  return merged;
+  //    Search usage stays at the 6-query cap (4 warm + 2 cold) — no extra
+  //    widen/top-up search passes.
+  return mergeScored(scoredRaw, results, input);
 }
 
 // ---------------------------------------------------------------------------
@@ -2045,12 +1995,15 @@ app.use('/api', (req, res, next) => {
 app.use(express.json({ limit: '32kb' }));
 
 app.get('/api/health', (req, res) => {
-  const { apiKey, baseUrl, model, serperApiKey, serperUrl } = getConfig();
+  const { apiKey, baseUrl, model, serperApiKey, serperUrl, tavilyApiKey, tavilyUrl } = getConfig();
   res.json({
     ok: true,
     configured: Boolean(apiKey),
     model,
     baseUrl: chatCompletionsUrl(baseUrl),
+    searchProvider: tavilyApiKey ? 'tavily' : 'serper',
+    tavilyConfigured: Boolean(tavilyApiKey),
+    tavilyUrl,
     serperConfigured: Boolean(serperApiKey),
     serperUrl,
   });
@@ -2116,12 +2069,14 @@ app.use((err, req, res, next) => {
 
 if (require.main === module) {
   app.listen(PORT, () => {
-    const { apiKey, baseUrl, model, serperApiKey, serperUrl } = getConfig();
+    const { apiKey, baseUrl, model, serperApiKey, serperUrl, tavilyApiKey, tavilyUrl } = getConfig();
     console.log(`LeadPass running at http://localhost:${PORT}`);
     console.log(`  Model:    ${model}`);
     console.log(`  Endpoint: ${chatCompletionsUrl(baseUrl)}`);
     console.log(`  API_KEY:  ${apiKey ? 'set' : 'MISSING — add API_KEY to leadpass/.env'}`);
-    console.log(`  Serper:   ${serperApiKey ? serperUrl : 'MISSING — add SERPER_API_KEY to leadpass/.env'}`);
+    console.log(`  Tavily:   ${tavilyApiKey ? `set (${tavilyUrl})` : 'not set'}`);
+    console.log(`  Serper:   ${serperApiKey ? `set (${serperUrl})` : 'not set'}`);
+    console.log(`  Search:   ${tavilyApiKey ? 'Tavily (primary)' : (serperApiKey ? 'Serper (fallback)' : 'none — add TAVILY_API_KEY or SERPER_API_KEY')}`);
   });
 }
 
@@ -2167,7 +2122,11 @@ module.exports = {
   enrichColdContacts,
   shouldEnrich,
   collectLiveResults,
+  tavilySearch,
+  webSearch,
   fetchFallbackColdEntries,
+  MAX_WARM_QUERIES,
+  MAX_COLD_QUERIES,
   buildFallbackPlan,
   mergeScored,
   generateLeads,
