@@ -34,10 +34,14 @@ const DEFAULT_MODEL = 'gpt-4o-mini';
 const DEFAULT_SERPER_URL = 'https://google.serper.dev/search';
 const DEFAULT_TAVILY_URL = 'https://api.tavily.com/search';
 const TAVILY_MAX_RESULTS = 8;
-// Warm queries pass include_domains instead of Google site: operators, and only
-// pass days when the window is 30 days or less (qdr:w → 7, qdr:m → 30; qdr:y omitted).
+// Warm queries pass include_domains instead of Google site: operators.
+// Freshness: `time_range` is the parameter that actually filters by publish date
+// for general searches (qdr:w→week, qdr:m→month, qdr:y→year). `days` only applies
+// to Tavily's news topic, so it is passed only for windows <= 30 days.
 const TAVILY_WARM_INCLUDE_DOMAINS = ['reddit.com', 'quora.com', 'x.com', 'houzz.com', 'youtube.com', 'facebook.com'];
 const TAVILY_DAYS_BY_RANGE = { 'qdr:w': 7, 'qdr:m': 30 };
+const TAVILY_TIME_RANGE_BY_RANGE = { 'qdr:w': 'week', 'qdr:m': 'month', 'qdr:y': 'year' };
+const WARM_MAX_AGE_DAYS = { 'qdr:w': 7, 'qdr:m': 30, 'qdr:y': 365 };
 const UPSTREAM_TIMEOUT_MS = Number(process.env.AI_TIMEOUT_MS) || 120000;
 const SERPER_TIMEOUT_MS = Number(process.env.SERPER_TIMEOUT_MS) || 20000;
 const MAX_FIELD_LENGTH = 200;
@@ -486,6 +490,8 @@ const WARM_PLATFORMS = [
     label: 'Facebook posts',
     site: 'site:https://facebook.com (inurl:posts OR inurl:permalink.php OR inurl:share/p)',
     domains: ['facebook.com'],
+    skipLocation: true,
+    phrases: '("anyone recommend" OR "recommendations")',
   },
   {
     key: 'forums',
@@ -1589,6 +1595,13 @@ async function tavilySearch(query, tbs, options = {}) {
       ? options.domains
       : TAVILY_WARM_INCLUDE_DOMAINS;
     if (domains.length) payload.include_domains = domains;
+    // Enforce the selected lead-freshness window by publish date.
+    const timeRange = tbs ? TAVILY_TIME_RANGE_BY_RANGE[tbs] : undefined;
+    if (timeRange) {
+      payload.time_range = timeRange;
+      payload.include_published_date = true;
+      payload.filter_by_published_date = true;
+    }
     const days = tbs ? TAVILY_DAYS_BY_RANGE[tbs] : undefined;
     if (days && days <= 30) payload.days = days;
   }
@@ -1630,7 +1643,12 @@ async function tavilySearch(query, tbs, options = {}) {
         link: (r && r.url) || '',
         snippet: (r && (r.content || r.snippet)) || '',
       };
-      if (r && r.published_date) row.date = String(r.published_date).slice(0, 10);
+      if (r && r.published_date) {
+        const parsed = new Date(r.published_date);
+        row.date = Number.isNaN(parsed.getTime())
+          ? String(r.published_date).slice(0, 10)
+          : parsed.toISOString().slice(0, 10);
+      }
       return row;
     });
   } catch (err) {
@@ -1650,6 +1668,16 @@ async function webSearch(query, tbs, options = {}) {
   const { tavilyApiKey } = getConfig();
   if (tavilyApiKey) return tavilySearch(query, tbs, options);
   return serperSearch(query, tbs);
+}
+
+// Backup freshness check: reject a dated result older than the selected window
+// (Tavily time_range + filter_by_published_date already enforce this upstream).
+function isWithinFreshnessWindow(dateText, dateRange, now = Date.now()) {
+  if (!dateText) return true;
+  const ts = Date.parse(dateText);
+  if (Number.isNaN(ts)) return true;
+  const maxDays = WARM_MAX_AGE_DAYS[normaliseDateRange(dateRange)] || 30;
+  return ts >= now - (maxDays + 1) * 24 * 60 * 60 * 1000;
 }
 
 // Max warm results per platform per run. Reddit has the highest concentration of
@@ -1738,6 +1766,7 @@ async function collectLiveResults(warmPlan, coldPlan, input, options = {}) {
           .filter(({ row, url }) => url
             && !excludeSet.has(dedupeKey(url))
             && !isOwnBusiness(row.title || '', row.snippet || '', input.businessName || '')
+            && isWithinFreshnessWindow(row.date, dateRange)
             && isWarmRelevant(url, row.title || '', row.snippet || '', relevanceTerms)
             && isWarmCandidate(url, row.title || '', row.snippet || '', input.location || ''))
           .slice(0, resultsPerQuery)
@@ -2196,6 +2225,7 @@ module.exports = {
   collectLiveResults,
   tavilySearch,
   cleanTavilyQuery,
+  isWithinFreshnessWindow,
   webSearch,
   fetchFallbackColdEntries,
   MAX_WARM_QUERIES,
