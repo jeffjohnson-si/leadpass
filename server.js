@@ -468,20 +468,42 @@ const WARM_COMMENT_PHRASES = '("where did you get" OR "where can i get" OR "who 
 // query stays short enough for Google/Serper to honour the site: operator.
 const SHORT_INTENT_PHRASES = '("looking for" OR "anyone recommend")';
 const SHORT_COMMENT_PHRASES = '("where can i get" OR "who is your supplier")';
+const FORUM_PHRASES = 'recommendations';
 // Cap total search queries per run to 6 (4 warm + 2 cold) so 1,000 free Tavily
-// credits cover ~165 client batches. Platforms are grouped so every major social
-// network is still covered within the 4 warm queries (each query returns up to 8
-// Tavily results = up to 32 warm candidates per run).
+// credits cover ~165 client batches. Each warm query targets a different set of
+// platforms (via Tavily include_domains) so results span several platforms instead
+// of one dominating (e.g. Quora dominating question-like queries). Tavily does not
+// return Reddit results, so one query covers general web forums & communities.
 const WARM_PLATFORMS = [
-  { key: 'reddit_qa', label: 'Reddit / Quora / Houzz', site: '(site:reddit.com OR site:quora.com OR site:houzz.com)' },
-  { key: 'x_threads', label: 'X / Threads / Bluesky', site: '(site:x.com OR site:twitter.com OR site:threads.net OR site:threads.com OR site:bsky.app)' },
+  {
+    key: 'qa',
+    label: 'Quora / Houzz',
+    site: '(site:quora.com OR site:houzz.com)',
+    domains: ['quora.com', 'houzz.com'],
+  },
   {
     key: 'facebook',
-    label: 'Facebook direct posts',
-    // Direct single-post URLs only — never root/profile/page or multi-post group feeds.
-    site: 'site:https://facebook.com (inurl:posts OR inurl:permalink.php OR inurl:share/p) -inurl:groups',
+    label: 'Facebook posts',
+    site: 'site:https://facebook.com (inurl:posts OR inurl:permalink.php OR inurl:share/p)',
+    domains: ['facebook.com'],
   },
-  { key: 'visual', label: 'Instagram / TikTok / YouTube / LinkedIn', site: '(site:instagram.com OR site:tiktok.com OR site:youtube.com OR site:linkedin.com/posts)' },
+  {
+    key: 'forums',
+    label: 'Forums & Communities',
+    // No include_domains and no region clause: general web search restricted by
+    // the filters to forum / community thread URLs (Shopify Community, UK
+    // Business Forums, GitHub Discussions, forum sites, …).
+    site: 'forum community discussion',
+    domains: [],
+    skipLocation: true,
+    phrases: FORUM_PHRASES,
+  },
+  {
+    key: 'social',
+    label: 'X / Threads / Bluesky / Instagram / TikTok / YouTube / LinkedIn',
+    site: '(site:x.com OR site:twitter.com OR site:threads.net OR site:bsky.app OR site:instagram.com OR site:tiktok.com OR site:youtube.com OR site:linkedin.com/posts)',
+    domains: ['x.com', 'twitter.com', 'threads.net', 'threads.com', 'bsky.app', 'instagram.com', 'tiktok.com', 'youtube.com', 'linkedin.com', 'reddit.com'],
+  },
 ].slice(0, MAX_WARM_QUERIES);
 const BUSINESS_OPERATORS = '(inurl:contact OR "contact us" OR "email us" OR "phone" OR site:linkedin.com/company)';
 
@@ -587,16 +609,23 @@ function buildWarmQueries(warmPlan, input) {
       ? `"${regions[0]}"`
       : `(${regions.map((r) => (/\s/.test(r) ? `"${r}"` : r)).join(' OR ')})`;
 
+  const productBase = cleanSpaces(String((input && (input.industry || input.coreOffer)) || '')).replace(/,/g, ' ');
+  const forumKeyword = cleanSpaces(`${productBase.split(' ').slice(0, 3).join(' ')} supplier`);
+
   return WARM_PLATFORMS.map((platform, index) => {
-    const keyword = shortWarmKeyword(terms.length ? terms[index % terms.length] : fallbackKeyword);
+    const keyword = platform.key === 'forums'
+      ? shortWarmKeyword(forumKeyword)
+      : shortWarmKeyword(terms.length ? terms[index % terms.length] : fallbackKeyword);
     const fullPhrases = platform.phrases || WARM_INTENT_PHRASES;
     // Keep the query compact for multi-region locations (e.g. 5 regions).
-    const phrases = regions.length >= 3 ? SHORT_INTENT_PHRASES : fullPhrases;
-    const query = cleanSpaces(`${keyword} ${locClause} ${phrases} ${platform.site}`);
+    const jobLocClause = platform.skipLocation ? '' : locClause;
+    const phrases = regions.length >= 3 && !platform.phrases ? SHORT_INTENT_PHRASES : fullPhrases;
+    const query = cleanSpaces(`${keyword} ${jobLocClause} ${phrases} ${platform.site}`);
     return {
       platformKey: platform.key,
       platformLabel: platform.label,
       sourceType: platform.sourceType || 'Post',
+      domains: platform.domains || [],
       query,
       // No extra fallback queries: the 6-query/run cap (4 warm + 2 cold) leaves
       // no room, and each query returns up to 8 results already.
@@ -1153,6 +1182,7 @@ const EXPLICIT_BUYER_INTENT = new RegExp([
   "(?:i|we)\\s+(?:want|would\\s+like|need)\\s+to\\s+(?:buy|purchase|order|find|source)",
   "(?:i|we)\\s+need\\s+(?:a\\s+|an\\s+|some\\s+)?(?:suppliers?|manufacturers?|vendors?|wholesalers?|quotes?|prices?|pricing)",
   "(?:i|we)\\s+need\\s+(?:help\\s+(?:finding|with|sourcing)|recommendations?|suggestions?)",
+  "need\\s+(?:some\\s+)?(?:recommendations?|suggestions?)",
   // Where to buy / find
   "where\\s+(?:can|do|could|should)\\s+(?:i|we)\\s+(?:buy|get|find|purchase|order|source)",
   "where\\s+(?:do|can|should)\\s+(?:people|you)\\s+(?:buy|get|find|purchase|order|source)",
@@ -1179,7 +1209,7 @@ const EXPLICIT_BUYER_INTENT = new RegExp([
   "looking\\s+to\\s+buy",
   "want\\s+to\\s+buy",
   // Seeking a supplier / manufacturer / quote
-  "looking\\s+for\\s+(?:a\\s+|an\\s+|some\\s+)?(?:[a-z0-9-]+\\s+){0,3}(?:suppliers?|manufacturers?|vendors?|wholesalers?|distributors?|quotes?|prices?|pricing|producers?|makers?|compan(?:y|ies)|brands?|stores?|shops?|products?|services?)",
+  "looking\\s+for\\s+(?:a\\s+|an\\s+|some\\s+)?(?:[a-z0-9&'-]+\\s+){0,5}(?:suppliers?|manufacturers?|vendors?|wholesalers?|distributors?|quotes?|prices?|pricing|producers?|makers?|compan(?:y|ies)|brands?|stores?|shops?|products?|services?)",
   "which\\s+\\w+\\s+do\\s+you\\s+recommend\\b",
   "need(?:ing)?\\s+(?:a\\s+|an\\s+|some\\s+)?(?:suppliers?|manufacturers?|vendors?|wholesalers?|quotes?|prices?|pricing)",
   "seeking\\s+(?:a\\s+)?(?:suppliers?|manufacturers?|vendors?|quotes?)",
@@ -1407,12 +1437,15 @@ function isWarmCandidate(link, title = '', snippet = '', location = '') {
   if (host === 'x.com' || host.endsWith('.x.com') || host === 'twitter.com' || host.endsWith('.twitter.com')) {
     return /\/status\/\d+/i.test(path);
   }
-  // Facebook: direct single-post URLs only (/posts/, /permalink.php, /share/p/).
-  // Multi-post group feeds (/groups/...) are always rejected — they show pinned
-  // factory ads on top of buyer comments — as are root, profile and page URLs.
+  // Facebook: direct single-post URLs only (/posts/, /permalink.php, /share/p/,
+  // and direct group posts /groups/<id>/posts/<id>). Multi-post group feeds
+  // (group root, /feed, /search, …) are rejected — they show pinned factory ads
+  // on top of buyer comments — as are root, profile and page URLs.
   if (isFacebook) {
-    if (/\/groups\//i.test(path)) return false;
-    const isDirectPost = /\/posts\//i.test(path)
+    const isGroupPost = /^\/groups\/[^/]+\/posts\/[^/]+/i.test(path);
+    if (/\/groups\//i.test(path) && !isGroupPost) return false;
+    const isDirectPost = isGroupPost
+      || /\/posts\//i.test(path)
       || /^\/permalink\.php$/i.test(path)
       || /^\/share\/p\//i.test(path);
     if (!isDirectPost) return false;
@@ -1453,6 +1486,16 @@ function isWarmCandidate(link, title = '', snippet = '', location = '') {
   if (host === 'youtube.com' || host.endsWith('.youtube.com')) {
     return (/^\/watch$/i.test(path) && Boolean(u.searchParams.get('v'))) || /^\/shorts\/[^/]+/i.test(path);
   }
+
+  // Web forums / community discussion threads (Shopify Community, UK Business
+  // Forums, forum sites, GitHub Discussions, …) — explicit buyer intent,
+  // relevance and seller filters have already been applied above.
+  const isThreadPath = /\/(?:threads?|discussions?|forums?|topics?)\//i.test(path);
+  const isForumHost = /(?:^|\.)(?:.*forum.*|.*community.*|.*discussion.*|.*board.*)$/i.test(host);
+  const isForumUrl = isThreadPath
+    || (isForumHost && /^\/(?:t|t5)\/[^/]+/i.test(path))
+    || /\/community\/discussions\//i.test(path);
+  if (isForumUrl) return true;
 
   // Warm leads only come from the supported social platforms above.
   return false;
@@ -1540,7 +1583,12 @@ async function tavilySearch(query, tbs, options = {}) {
     max_results: TAVILY_MAX_RESULTS,
   };
   if (warm) {
-    payload.include_domains = TAVILY_WARM_INCLUDE_DOMAINS;
+    // Per-query platform targeting; an empty domains array means general web
+    // search (used for the forums/communities query).
+    const domains = Array.isArray(options && options.domains)
+      ? options.domains
+      : TAVILY_WARM_INCLUDE_DOMAINS;
+    if (domains.length) payload.include_domains = domains;
     const days = tbs ? TAVILY_DAYS_BY_RANGE[tbs] : undefined;
     if (days && days <= 30) payload.days = days;
   }
@@ -1684,7 +1732,7 @@ async function collectLiveResults(warmPlan, coldPlan, input, options = {}) {
         // One query per warm job (4 warm jobs max) with the requested date range
         // (Tavily "days": qdr:w→7, qdr:m→30; qdr:y omits days and include_domains
         // targets the social platforms instead of site: operators in the query).
-        const rows = await webSearch(job.query, dateRange, { warm: true });
+        const rows = await webSearch(job.query, dateRange, { warm: true, domains: job.domains });
         const usable = rows
           .map((row) => ({ row, url: normaliseLink(row && row.link) }))
           .filter(({ row, url }) => url
@@ -1851,7 +1899,7 @@ function mergeScored(scored, results, input) {
       // Map the platform label accurately from the URL (Reddit, X, Quora/Houzz,
       // YouTube, …); fall back to the AI's label for unknown hosts.
       const urlPlatform = platformFromUrl(r.url);
-      const platform = KNOWN_PLATFORMS.has(urlPlatform)
+      const platform = KNOWN_PLATFORMS.has(urlPlatform) || (urlPlatform && urlPlatform !== 'Web')
         ? urlPlatform
         : (asText(s.platform, 60) || urlPlatform);
       return {
